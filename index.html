@@ -31,7 +31,6 @@
   --bleu-pale:   #E7EFF5;
   --vert:        #1A6047;
   --vert-pale:   #E4F0EA;
-  --gris-pale:   #EAEEED;
 
   --sans: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
   --mono: "Cascadia Mono", Consolas, ui-monospace, "SF Mono", "Liberation Mono", monospace;
@@ -72,7 +71,6 @@
     --bleu-pale:   #16262F;
     --vert:        #74C6A2;
     --vert-pale:   #14261F;
-    --gris-pale:   #1E2726;
     --ombre: 0 1px 2px rgba(0, 0, 0, .4), 0 8px 24px -12px rgba(0, 0, 0, .6);
   }
 }
@@ -82,7 +80,6 @@
   --filet: #D3DCDA; --filet-fort: #BAC7C5; --tampon: #5B3A78; --tampon-pale: #EDE4F4; --sur-tampon: #FFFFFF;
   --rouge: #A31E14; --rouge-pale: #FBE9E7; --ocre: #855400; --ocre-pale: #FBF0DC;
   --bleu: #1B4F72; --bleu-pale: #E7EFF5; --vert: #1A6047; --vert-pale: #E4F0EA;
-  --gris-pale: #EAEEED;
   --ombre: 0 1px 2px rgba(20, 26, 28, .06), 0 6px 18px -10px rgba(20, 26, 28, .18);
 }
 :root[data-theme="dark"] {
@@ -91,7 +88,6 @@
   --filet: #2A3634; --filet-fort: #3B4A48; --tampon: #C0A0DC; --tampon-pale: #2A2036; --sur-tampon: #12191B;
   --rouge: #F0857A; --rouge-pale: #33191A; --ocre: #E0B45E; --ocre-pale: #2E2515;
   --bleu: #8CBEDF; --bleu-pale: #16262F; --vert: #74C6A2; --vert-pale: #14261F;
-  --gris-pale: #1E2726;
   --ombre: 0 1px 2px rgba(0, 0, 0, .4), 0 8px 24px -12px rgba(0, 0, 0, .6);
 }
 
@@ -131,9 +127,13 @@ h1 { margin: 0 0 6px; font-size: clamp(22px, 3.2vw, 30px); font-weight: 650;
    suit le sens du travail. L'extracteur recoit la part du lion — c'est la ou
    l'agent passe le plus de temps ; les depots n'ont besoin que de leur largeur
    utile, fixee en pixels pour ne pas se distendre sur un grand ecran. */
-.atelier { display: grid; grid-template-columns: minmax(0, 1fr) clamp(300px, 26vw, 430px);
-  gap: var(--gap); align-items: start; }
+.atelier { display: grid; grid-template-columns: minmax(0, 1fr) clamp(320px, 30vw, 520px);
+  gap: var(--gap); align-items: stretch; }
+/* Les deux cartes se partagent la hauteur laissee par l'extracteur, et leur
+   bouton se plaque en bas (voir `.fente .rangee`). La colonne ne laisse donc plus
+   de vide sous elle. */
 .depots-colonne { display: flex; flex-direction: column; gap: var(--gap); }
+.depots-colonne > .fente { flex: 1 1 0; min-height: 0; }
 
 .extracteur::before { background: var(--tampon); }
 /* Dans les cartes de depot, la rangee de boutons est plaquee en bas ; ici le
@@ -150,6 +150,7 @@ a.bouton { text-decoration: none; display: inline-block; }
 
 @media (max-width: 1000px) {
   .atelier { grid-template-columns: 1fr; }
+  .depots-colonne > .fente { flex: 0 0 auto; }
   .cadre-extracteur iframe { height: clamp(460px, 66vh, 820px); }
 }
 
@@ -197,6 +198,10 @@ button[disabled]:hover { border-color: var(--filet-fort); color: var(--encre); }
 .tuile.alerte .v, .tuile.alerte .k { color: var(--rouge); }
 .tuile.bien { border-color: var(--vert); background: var(--vert-pale); }
 .tuile.bien .v, .tuile.bien .k { color: var(--vert); }
+/* Meme aspect que `bien`, mais un nom qui dit ce que c'est : le montant de
+   reference auquel tout se compare, et non un etat satisfaisant. */
+.tuile.repere { border-color: var(--vert); background: var(--vert-pale); }
+.tuile.repere .v, .tuile.repere .k { color: var(--vert); }
 
 /* --- Couverture : ce que les totaux valent vraiment ---------------------- */
 .couverture { margin-top: var(--gap); border: 1px solid var(--filet);
@@ -348,19 +353,13 @@ summary::marker { content: ""; }
   border: 1px dashed var(--filet-fort); border-radius: var(--r); background: var(--carte); }
 
 /* --- Méthode ------------------------------------------------------------- */
-.methode { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
-.methode article { background: var(--carte); border: 1px solid var(--filet); border-radius: var(--r);
   padding: 13px 14px; }
-.methode h3 { margin: 0 0 5px; font-size: 14px; font-weight: 650; }
-.methode p { margin: 0; font-size: 13.5px; color: var(--encre-douce); }
-.methode code { font-family: var(--mono); font-size: 12.5px; background: var(--gris-pale);
   padding: 1px 4px; border-radius: 2px; }
 
 footer { margin-top: var(--pile); padding-top: var(--interne);
   border-top: 1px solid var(--filet); color: var(--encre-tenue); font-size: 12.5px;
   display: flex; gap: var(--gap); flex-wrap: wrap; align-items: baseline; }
 footer a { color: var(--tampon); }
-footer .mention { max-width: 62ch; }
 
 .avis { border: 1px solid var(--rouge); background: var(--rouge-pale); color: var(--rouge);
   border-radius: var(--r); padding: 11px 13px; font-size: 13.5px; margin-top: 12px; }
@@ -394,7 +393,7 @@ footer .mention { max-width: 62ch; }
     <div class="atelier">
 
       <!-- Gauche : l'extracteur, première étape du travail -->
-      <div class="fente extracteur" id="fente-extracteur">
+      <div class="fente extracteur">
         <h3>PDF Extractor</h3>
         <p class="quoi">Transforme le PDF des bons de commande et des chèques en un
           fichier <code>.csv</code>, une ligne par page. C'est la pièce à déposer ensuite
@@ -470,10 +469,7 @@ footer .mention { max-width: 62ch; }
 
   <footer>
     <span>AFM</span>
-    <span class="mention">Comparaison, contrôle et export restent dans le navigateur.
-      Le PDF, lui, est lu par l’extracteur.</span>
     <span class="espaceur"></span>
-    <span>AFM<code>AA</code></span>
   </footer>
 </main>
 
@@ -655,7 +651,7 @@ function rendreBilan(b) {
       ? b.chequesLus + ' chèques lus, ' + b.chequesIllisibles + ' sans montant lisible'
       : b.chequesLus + ' chèques, tous lisibles'));
   z.appendChild(tuile('Total saisi SUSI', eur(b.totalSusi),
-    b.lignesSusi + ' lignes de paiement'));
+    b.lignesSusi + ' lignes de paiement', 'repere'));
   z.appendChild(tuile('Écart des totaux',
     (b.ecartTotaux > 0 ? '+' : '') + eur(b.ecartTotaux),
     b.totauxComparables ? 'les deux sources sont complètes' : 'non concluant — voir ci-dessous',

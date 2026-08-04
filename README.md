@@ -193,9 +193,17 @@ patronyme témoin.
 ## Développement
 
 ```bash
+node site/test_moteur.js   # 102 verifications du calcul, sur les fixtures locales
+node site/verifier.js      # revue statique de la page
 node site/construire.js    # regenere depot/ et la version autonome
-node site/test_moteur.js   # 102 verifications, sur les fixtures locales
 ```
+
+`verifier.js` contrôle ce qu'aucun test de calcul ne voit : un identifiant renommé
+dans le HTML mais pas dans le script, une fonction du moteur appelée sous un nom
+qui n'existe plus, un jeton défini dans un thème et pas dans l'autre, une classe
+CSS qui ne s'applique plus à rien, un cadre vers un domaine que la politique de
+sécurité n'autorise pas, un nom de client dans un fichier publié. Rien de tout
+cela ne casse un test — et tout cela casse la page chez l'agent.
 
 Vercel déploie automatiquement à chaque poussée sur `main`.
 
