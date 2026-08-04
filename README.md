@@ -39,14 +39,31 @@ tiers ne voit passer les données.
 
 ## Ce que l'outil vérifie
 
-| Contrôle | Ce qu'il compare | Qui fait foi |
+| Contrôle | Ce qu'il compare | Ce qui fait foi |
 |---|---|---|
-| **Somme en lettres** | le manuscrit converti en nombre | — |
-| **Lettres ≠ chiffres** | sur le chèque lui-même | les lettres, en cas de litige bancaire |
+| **Montant en chiffres** | chèque et bon de commande | **la référence, toujours** |
+| **Somme en lettres** | le manuscrit converti en nombre | rien — *affichée, hors calcul* |
 | **Bon de commande ≠ chèque** | total commandé ⇄ chèque joint | le chèque |
 | **Chèque ≠ saisie SUSI** | le cœur du contrôle | le chèque → SUSI est corrigé |
 | **Identité** | nom et n° client entre bon de commande et SUSI | le bon de commande |
-| **Rien d'oublié** | paiement non saisi · saisie sans justificatif · page non extraite | — |
+| **Rien d'oublié** | client non saisi · saisie sans justificatif · page non extraite | — |
+
+### Le montant en chiffres fait foi
+
+La référence est le montant **en chiffres** du chèque, à défaut le total du bon de
+commande : les deux sont extraits en chiffres, donc exacts. La somme en toutes
+lettres est **lue, affichée et exportée, mais n'entre jamais dans le calcul** — un
+désaccord avec les chiffres est signalé `≠ chiffres`, sans rien corriger.
+
+C'est une leçon de terrain : sur un chèque de 48,88 €, l'OCR avait rendu
+`quarante huit E. quatres`, lu 48,04 €. Le bon de commande et SUSI portaient tous
+deux 48,88 € — tout concordait, et l'outil proposait pourtant de corriger une
+saisie juste. Faire modifier une donnée correcte est plus grave que manquer une
+anomalie.
+
+Les montants sont comptés en **centimes entiers** : additionner cinquante sommes à
+deux décimales en flottant déplace une décimale (50 × 48,88 donnait
+2 444,000000000003). Aucune décimale n'est arrondie.
 
 ### La lecture des sommes en toutes lettres
 
@@ -89,11 +106,17 @@ retombe au centime** :
   Total des chèques lus                                     2 535,77 €
 + Montants mal saisis                                            + …
 + Chèques dont le montant n'a pas été lu                         + …
-− Paiements oubliés à la saisie                                  − …
+− Clients non saisis dans SUSI                                   − …
 + Saisies sans bon de commande retrouvé                          + …
 = Total saisi SUSI                                        2 558,62 €
   ✓ Contrôle : résidu 0,00 €
 ```
+
+Le poste **Clients non saisis dans SUSI** s'ouvre de lui-même et nomme chaque
+client, y compris ceux dont le montant n'a pas été extrait : ceux-là pèsent zéro
+dans les deux totaux, et passaient donc inaperçus — alors qu'un paiement *ni
+saisi, ni chiffré* est le cas le plus grave que ce contrôle puisse produire.
+Quand il n'y a personne, l'outil l'affirme au lieu de rester muet.
 
 Chaque poste s'ouvre sur les clients concernés, nom par nom. L'identité est
 démontrable : chaque ligne SUSI est comptée une fois et une seule, donc la somme
@@ -106,6 +129,27 @@ rouge — c'est un défaut du programme, pas une subtilité comptable.
 > silencieusement. L'outil affiche donc aussi combien de chèques ont un montant
 > lisible, et refuse de qualifier l'écart de « réel » tant que la couverture est
 > incomplète.
+
+---
+
+## Reprendre le résultat sur son poste
+
+Deux téléchargements, qui emportent **tout** le résultat quel que soit le filtre
+affiché :
+
+| Format | Contenu |
+|---|---|
+| **Excel** `.xlsx` | quatre feuilles — *Constats*, *Écart des totaux*, *Clients non saisis*, *Synthèse*. Montants en **vrais nombres**, en-tête figé, filtre automatique. |
+| **CSV** | une ligne par constat, séparateur `;`, marque UTF-8 pour Excel français |
+
+Le nom du fichier porte le lot et la date — `controle-P275075-2026-08-04.xlsx` —
+pour qu'un agent enchaînant les lots n'écrase pas son fichier précédent.
+
+L'écrivain `.xlsx` est écrit de zéro, comme les lecteurs : zip en méthode
+« stockée », donc aucune dépendance à une bibliothèque de compression, et du XML
+SpreadsheetML. Le test relit le classeur produit avec le lecteur `.xlsx` du
+moteur : deux codes indépendants qui s'accordent, c'est la seule vérification qui
+vaille sans lancer Excel.
 
 ---
 
@@ -128,7 +172,7 @@ patronyme témoin.
 
 ```bash
 node site/construire.js    # regenere depot/ et la version autonome
-node site/test_moteur.js   # 70 verifications, sur les fixtures locales
+node site/test_moteur.js   # 102 verifications, sur les fixtures locales
 ```
 
 Vercel déploie automatiquement à chaque poussée sur `main`.

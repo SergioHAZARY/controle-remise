@@ -300,16 +300,12 @@ summary::marker { content: ""; }
 .colonne dt .note { display: block; font-size: 10.5px; color: var(--encre-tenue);
   font-family: var(--mono); letter-spacing: .03em; }
 
-/* La somme en lettres reste lue et exportee, mais elle ne fait pas reference :
-   on la masque pour qu'elle n'attire pas l'oeil, sans jamais la supprimer. */
-.voile { display: inline-flex; align-items: baseline; gap: 7px; }
-.voile > .valeur { filter: blur(4.5px); opacity: .55; transition: filter .12s, opacity .12s;
-  user-select: none; }
-.voile[data-vu="1"] > .valeur { filter: none; opacity: 1; user-select: text; }
-.voile > button.oeil { font: 600 9.5px var(--mono); letter-spacing: .08em;
-  text-transform: uppercase; padding: 1px 5px; border-radius: 2px;
-  border: 1px solid var(--filet-fort); background: transparent; color: var(--encre-tenue); }
-.voile > button.oeil:hover { border-color: var(--tampon); color: var(--tampon); }
+/* La somme en lettres est lue, affichee et exportee — mais elle n'entre pas dans
+   le calcul. On la montre donc en retrait du montant en chiffres, jamais cachee :
+   l'agent doit pouvoir la comparer d'un coup d'oeil. */
+.colonne dd.indic { color: var(--encre-douce); }
+.colonne dd.indic .ecart-ind { margin-left: 7px; font-size: 10.5px; color: var(--ocre);
+  letter-spacing: .04em; white-space: nowrap; }
 .colonne dd.faux { color: var(--rouge); }
 .colonne dd.juste { color: var(--vert); }
 .colonne dd.vide { color: var(--encre-tenue); }
@@ -433,11 +429,11 @@ footer a { color: var(--tampon); }
           bon de commande. Les deux sont extraits en chiffres, donc fiables.</p>
       </article>
       <article>
-        <h3>La somme en lettres reste, masquée</h3>
-        <p>Elle est lue, exportée et affichable d'un clic, mais elle ne corrige rien : l'OCR la
+        <h3>La somme en lettres reste affichée</h3>
+        <p>Elle est lue, montrée et exportée, mais elle n'entre jamais dans le calcul : l'OCR la
           tronque trop souvent — <code>quarante huit E. quatres</code> se lit 48,04 quand le
-          chèque porte 48,88. Corriger une saisie juste d'après une lecture approximative serait
-          pire que ne rien faire.</p>
+          chèque porte 48,88. Un désaccord avec les chiffres est signalé
+          <code>≠ chiffres</code>, à vous de juger s'il mérite une relecture.</p>
       </article>
       <article>
         <h3>Bon de commande contre chèque</h3>
@@ -843,10 +839,10 @@ function ligneDef(dl, k, v, classe) {
   dl.appendChild(dd);
 }
 
-/** Ajoute une ligne dont la valeur est masquee derriere un voile, avec un
- *  bouton pour la reveler. Rien n'est supprime : la valeur est dans le DOM, dans
- *  l'export, et lisible d'un clic. */
-function voile(dl, cle, note, valeur) {
+/** Une ligne d'indication : la valeur est affichee, mais visuellement subordonnee
+ *  au montant en chiffres, et la mention dit qu'elle n'entre pas dans le calcul.
+ *  `marque` signale d'un mot un desaccord avec les chiffres. */
+function indication(dl, cle, note, valeur, marque) {
   var dt = document.createElement('dt');
   dt.appendChild(document.createTextNode(cle));
   dt.appendChild(texte(document.createElement('span'), note)).className = 'note';
@@ -856,26 +852,13 @@ function voile(dl, cle, note, valeur) {
   if (valeur == null || valeur === '') {
     dd.className = 'vide';
     dd.textContent = '—';
-    dl.appendChild(dd);
-    return;
+  } else {
+    dd.className = 'indic';
+    dd.appendChild(document.createTextNode(String(valeur)));
+    if (marque) {
+      dd.appendChild(texte(document.createElement('span'), marque)).className = 'ecart-ind';
+    }
   }
-  var w = document.createElement('span');
-  w.className = 'voile';
-  w.setAttribute('data-vu', '0');
-  w.appendChild(texte(document.createElement('span'), String(valeur))).className = 'valeur';
-  var b = document.createElement('button');
-  b.type = 'button';
-  b.className = 'oeil';
-  b.textContent = 'voir';
-  b.setAttribute('aria-label', 'Afficher ' + cle.toLowerCase());
-  b.onclick = function (e) {
-    e.preventDefault();
-    var vu = w.getAttribute('data-vu') === '1';
-    w.setAttribute('data-vu', vu ? '0' : '1');
-    b.textContent = vu ? 'voir' : 'cacher';
-  };
-  w.appendChild(b);
-  dd.appendChild(w);
   dl.appendChild(dd);
 }
 
@@ -944,11 +927,12 @@ function rendreConstat(c) {
   var colCheque = colonne('Chèque', [
     ['En chiffres', c.montantCheque == null ? '' : eur(c.montantCheque), 'retenu']
   ]);
-  /* La somme en lettres, masquee : c'est une indication, pas la reference. */
+  /* La somme en lettres : affichee, en retrait, et marquee quand elle diverge. */
   var dlCheque = colCheque.querySelector('dl');
-  voile(dlCheque, 'En lettres', 'indication',
-        c.montantLettres == null ? '' : eur(c.montantLettres));
-  voile(dlCheque, 'Écrit', 'tel que lu', c.sommeLettres);
+  indication(dlCheque, 'En lettres', 'indication, hors calcul',
+             c.montantLettres == null ? '' : eur(c.montantLettres),
+             c.lettresDivergentes ? '≠ chiffres' : '');
+  indication(dlCheque, 'Écrit', 'tel que lu sur le chèque', c.sommeLettres, '');
   conf.appendChild(colCheque);
   conf.appendChild(colonne('Bon de commande', [
     ['Total', c.totalBDC == null ? '' : eur(c.totalBDC), 'retenu'],
