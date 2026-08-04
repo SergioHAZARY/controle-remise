@@ -538,11 +538,24 @@
     return isFinite(n) ? n : null;
   }
 
-  function eur(n) {
-    return n == null ? '' : (Math.round(n * 100) / 100).toFixed(2);
+  /** Un montant en centimes entiers. Les sommes d'argent se comptent en
+   *  centimes, pas en flottants : additionner cinquante montants a deux
+   *  decimales en flottant finit par deplacer une decimale. */
+  function cts(v) {
+    return v == null ? null : Math.round(v * 100);
   }
+
+  function eur(n) {
+    if (n == null) return '';
+    var c = cts(n);
+    return (c < 0 ? '-' : '') + Math.floor(Math.abs(c) / 100) + '.'
+      + String(Math.abs(c) % 100).padStart(2, '0');
+  }
+
+  /** Egalite EXACTE au centime : les decimales sont traitees telles qu'elles
+   *  sont, sans arrondi ni tolerance. */
   function memeMontant(a, b) {
-    return a != null && b != null && Math.abs(a - b) < 0.005;
+    return a != null && b != null && cts(a) === cts(b);
   }
 
   /* --- Montant ecrit en lettres --- */
@@ -961,6 +974,8 @@
      10. Contrôles et corrections proposées
      ================================================================ */
 
+  /* « A ARBITRER » ne designe plus un desaccord lettres/chiffres — les lettres
+     ne font pas reference — mais l'absence de tout montant en chiffres. */
   var GRAVITES = ['CORRECTION', 'NON SAISI', 'A ARBITRER', 'A VERIFIER', 'A REEXTRAIRE', 'CONFORME'];
 
   function controler(extraction, susi) {
@@ -971,43 +986,27 @@
       var p = lien.paire, s = lien.susi;
       var anomalies = [];
 
-      /* Le chèque est-il cohérent avec lui-même ? */
-      var chequeSur = false, valeurCheque = null;
-      if (p.montantCheque != null && p.montantLettres != null) {
-        if (memeMontant(p.montantCheque, p.montantLettres)) {
-          chequeSur = true; valeurCheque = p.montantCheque;
-        } else {
-          anomalies.push({
-            gravite: 'A ARBITRER', type: 'Chèque incohérent',
-            texte: 'Le chèque porte ' + eur(p.montantCheque) + ' € en chiffres et '
-              + eur(p.montantLettres) + ' € en lettres.',
-            solution: 'La banque retient le montant en lettres. À faire trancher avant de corriger SUSI.'
-          });
-        }
-      } else if (p.montantCheque != null) {
-        valeurCheque = p.montantCheque;
+      /* Le montant de reference : les CHIFFRES. La somme en lettres n'est
+         qu'une indication ; on ne cree aucun constat quand elle diverge. */
+      var valeurCheque = p.montantCheque;
+      var reference = valeurRetenue(p);
+      var lettresDivergentes = p.montantLettres != null && reference != null
+        && !memeMontant(p.montantLettres, reference);
+
+      if (reference == null) {
         anomalies.push({
-          gravite: 'A VERIFIER', type: 'Somme en lettres illisible',
-          texte: 'Montant en chiffres ' + eur(p.montantCheque) + ' €, mais la somme en lettres n\'a pas pu être lue'
-            + (p.lettres.raison ? ' (' + p.lettres.raison + ')' : '') + '.',
-          solution: 'Relire la page ' + (p.cheque ? p.cheque.page : '?') + ' du PDF pour confirmer.'
+          gravite: 'A ARBITRER', type: 'Aucun montant en chiffres',
+          texte: 'Ni le chèque ni le bon de commande ne livrent de montant en chiffres.'
+            + (p.montantLettres != null
+               ? ' La somme en lettres se lit ' + eur(p.montantLettres)
+                 + ' €, mais elle ne fait pas référence.' : ''),
+          solution: 'Relire les pages ' + (p.pages.join(' / ') || '?')
+            + ' du PDF et saisir le montant à la main.'
         });
       }
 
-      /* Le bon de commande porte parfois son total en lettres : autant s'en servir. */
-      if (p.bdc && p.bdc.sommeLettresBDC) {
-        var lu = montantEnLettres(p.bdc.sommeLettresBDC);
-        if (lu.ok && p.totalBDC != null && !memeMontant(lu.valeur, p.totalBDC)) {
-          anomalies.push({
-            gravite: 'A VERIFIER', type: 'Bon de commande incohérent',
-            texte: 'Le bon de commande totalise ' + eur(p.totalBDC) + ' € en chiffres mais '
-              + eur(lu.valeur) + ' € en lettres (« ' + p.bdc.sommeLettresBDC + ' »).',
-            solution: 'Recompter les articles et le port sur le bon de commande.'
-          });
-        }
-      }
-
-      /* Le bon de commande colle-t-il au chèque ? */
+      /* Le bon de commande colle-t-il au chèque ? Deux montants en chiffres :
+         la comparaison est fiable, contrairement a celle des lettres. */
       if (p.totalBDC != null && valeurCheque != null && !memeMontant(p.totalBDC, valeurCheque)) {
         anomalies.push({
           gravite: 'A VERIFIER', type: 'Bon de commande ≠ chèque',
@@ -1016,22 +1015,19 @@
         });
       }
 
-      /* Le cœur : la saisie SUSI. */
-      var reference = chequeSur ? p.montantCheque
-        : (p.montantLettres != null ? p.montantLettres : p.montantCheque);
-      var ecart = (reference != null && s.net != null) ? (reference - s.net) : null;
+      /* Le cœur : la saisie SUSI, comparee au montant en chiffres. */
+      var ecart = (reference != null && s.net != null)
+        ? (cts(reference) - cts(s.net)) / 100 : null;
       var correction = null;
-      if (ecart != null && Math.abs(ecart) >= 0.005) {
+      if (ecart != null && cts(ecart) !== 0) {
         correction = reference;
         anomalies.push({
-          gravite: chequeSur ? 'CORRECTION' : 'A ARBITRER',
-          type: 'Montant saisi dans SUSI erroné',
-          texte: 'SUSI a enregistré ' + eur(s.net) + ' € alors que le chèque vaut ' + eur(reference) + ' €'
+          gravite: 'CORRECTION', type: 'Montant saisi dans SUSI erroné',
+          texte: 'SUSI a enregistré ' + eur(s.net) + ' € alors que le montant en chiffres vaut '
+            + eur(reference) + ' €'
             + (ecart > 0 ? ' : le client est sous-crédité de ' : ' : le client est sur-crédité de ')
             + eur(Math.abs(ecart)) + ' €.',
-          solution: chequeSur
-            ? 'Corriger la saisie SUSI : ' + eur(s.net) + ' → ' + eur(reference) + ' €.'
-            : 'Trancher le montant du chèque d\'abord, puis corriger SUSI.'
+          solution: 'Corriger la saisie SUSI : ' + eur(s.net) + ' → ' + eur(reference) + ' €.'
         });
       }
 
@@ -1055,7 +1051,10 @@
       if (!anomalies.length) {
         anomalies.push({
           gravite: 'CONFORME', type: 'Conforme',
-          texte: 'Chèque, bon de commande et SUSI concordent à ' + eur(reference) + ' €.',
+          texte: 'Chèque, bon de commande et SUSI concordent à ' + eur(reference) + ' €.'
+            + (lettresDivergentes
+               ? ' La somme en toutes lettres a été lue ' + eur(p.montantLettres)
+                 + ' € : indication seulement, non retenue.' : ''),
           solution: ''
         });
       }
@@ -1069,6 +1068,8 @@
           numClient: p.numClient || s.idClient,
           montantCheque: p.montantCheque, montantLettres: p.montantLettres,
           sommeLettres: p.cheque ? p.cheque.sommeLettres : '',
+          lettresDivergentes: lettresDivergentes,
+          reference: reference,
           totalBDC: p.totalBDC, susiNet: s.net,
           correction: correction, ecart: ecart,
           critere: lien.critere
@@ -1078,9 +1079,7 @@
 
     /* Clients presents dans le PDF mais absents de SUSI. */
     rappro.pdfSeuls.forEach(function (p) {
-      var ref = p.montantLettres != null && p.montantCheque != null
-        && memeMontant(p.montantLettres, p.montantCheque) ? p.montantCheque
-        : (p.montantCheque != null ? p.montantCheque : p.montantLettres);
+      var ref = valeurRetenue(p);
       constats.push({
         gravite: 'NON SAISI', type: 'Paiement non saisi dans SUSI',
         client: p.nom || '(nom non lu)',
@@ -1090,6 +1089,9 @@
         numClient: p.numClient,
         montantCheque: p.montantCheque, montantLettres: p.montantLettres,
         sommeLettres: p.cheque ? p.cheque.sommeLettres : '',
+        lettresDivergentes: p.montantLettres != null && ref != null
+          && !memeMontant(p.montantLettres, ref),
+        reference: ref,
         totalBDC: p.totalBDC, susiNet: null, correction: ref, ecart: null,
         texte: 'Ce client figure dans le PDF' + (ref != null ? ' pour ' + eur(ref) + ' €' : '')
           + ' mais aucune ligne SUSI ne lui correspond.',
@@ -1160,13 +1162,17 @@
     return out.join(', ');
   }
 
-  /** Le montant que l'on retient pour un cheque : les chiffres quand ils
-   *  s'accordent avec les lettres, sinon ce qui est lisible. */
+  /** LE MONTANT DE REFERENCE : LES CHIFFRES, JAMAIS LES LETTRES.
+   *
+   *  Le montant en chiffres du cheque, a defaut le total du bon de commande.
+   *  La somme en toutes lettres reste lue et affichable, mais ne sert plus de
+   *  reference : l'OCR la tronque et la deforme (« quarante huit E. quatres »),
+   *  alors que le montant en chiffres de l'extraction est exact. Corriger une
+   *  saisie juste d'apres une lecture approximative est la pire des erreurs. */
   function valeurRetenue(p) {
-    if (p.montantCheque != null && p.montantLettres != null) {
-      return memeMontant(p.montantCheque, p.montantLettres) ? p.montantCheque : p.montantLettres;
-    }
-    return p.montantCheque != null ? p.montantCheque : p.montantLettres;
+    if (p.montantCheque != null) return p.montantCheque;
+    if (p.totalBDC != null) return p.totalBDC;
+    return null;
   }
 
 
@@ -1187,15 +1193,16 @@
    * un defaut du programme, et on l'affiche au lieu de le cacher.
    */
   function pontTotaux(extraction, susi, rappro) {
-    var depart = 0, lus = 0;
+    var departC = 0, lus = 0;
     extraction.paires.forEach(function (p) {
       var v = valeurRetenue(p);
-      if (v != null) { depart += v; lus++; }
+      if (v != null) { departC += cts(v); lus++; }
     });
-    var arrivee = 0, nbLignes = 0;
+    var arriveeC = 0, nbLignes = 0;
     susi.forEach(function (s) {
-      s.lignes.forEach(function (l) { arrivee += (l.net || 0); nbLignes++; });
+      s.lignes.forEach(function (l) { arriveeC += (cts(l.net) || 0); nbLignes++; });
     });
+    var depart = departC / 100, arrivee = arriveeC / 100;
 
     var postes = {
       malSaisi: { cle: 'malSaisi', libelle: 'Montants mal saisis',
@@ -1218,8 +1225,8 @@
         });
         return;
       }
-      var d = (s.net || 0) - v;
-      if (Math.abs(d) >= 0.005) {
+      var d = ((cts(s.net) || 0) - cts(v)) / 100;
+      if (cts(d) !== 0) {
         postes.malSaisi.entrees.push({
           client: s.nom || p.nom, montant: d,
           detail: 'chèque ' + eur(v) + ' €, SUSI ' + eur(s.net) + ' €'
@@ -1250,18 +1257,18 @@
     var retenus = ordre.map(function (k) { return postes[k]; })
       .filter(function (po) { return po.entrees.length > 0; });
     retenus.forEach(function (po) {
-      po.total = po.entrees.reduce(function (a, e) { return a + e.montant; }, 0);
+      po.total = po.entrees.reduce(function (a, e) { return a + cts(e.montant); }, 0) / 100;
       po.entrees.sort(function (a, b) { return Math.abs(b.montant) - Math.abs(a.montant); });
     });
 
-    var somme = depart + retenus.reduce(function (a, po) { return a + po.total; }, 0);
+    var sommeC = departC + retenus.reduce(function (a, po) { return a + cts(po.total); }, 0);
     return {
       depart: depart, chequesLus: lus,
       arrivee: arrivee, lignesSusi: nbLignes,
       postes: retenus,
-      ecart: arrivee - depart,
-      residu: arrivee - somme,
-      equilibre: Math.abs(arrivee - somme) < 0.005
+      ecart: (arriveeC - departC) / 100,
+      residu: (arriveeC - sommeC) / 100,
+      equilibre: arriveeC === sommeC
     };
   }
 
@@ -1270,14 +1277,15 @@
       return constats.filter(function (c) { return c.gravite === g; }).length;
     };
     var corr = constats.filter(function (c) { return c.gravite === 'CORRECTION'; });
-    var totalSusi = 0, totalCheques = 0, lus = 0;
+    var totalSusiC = 0, totalChequesC = 0, lus = 0;
     susi.forEach(function (s) {
-      s.lignes.forEach(function (l) { totalSusi += (l.net || 0); });
+      s.lignes.forEach(function (l) { totalSusiC += (cts(l.net) || 0); });
     });
     extraction.paires.forEach(function (p) {
       var v = valeurRetenue(p);
-      if (v != null) { totalCheques += v; lus++; }
+      if (v != null) { totalChequesC += cts(v); lus++; }
     });
+    var totalSusi = totalSusiC / 100, totalCheques = totalChequesC / 100;
 
     /* Qualite de l'appariement : c'est ce qui explique un nombre de paires
        different du nombre de paiements. Un cheque dont le bon de commande n'a
@@ -1301,7 +1309,9 @@
       pagesNonExtraites: extraction.erreurs.length,
       lignesSusi: lignesSusi,
       corrections: corr.length,
-      montantCorrige: corr.reduce(function (a, c) { return a + Math.abs(c.ecart || 0); }, 0),
+      montantCorrige: corr.reduce(function (a, c) {
+        return a + Math.abs(cts(c.ecart) || 0);
+      }, 0) / 100,
       nonSaisis: n('NON SAISI'),
       aArbitrer: n('A ARBITRER'),
       aVerifier: n('A VERIFIER'),
@@ -1309,7 +1319,7 @@
       conformes: n('CONFORME'),
       totalSusi: totalSusi,
       totalCheques: totalCheques,
-      ecartTotaux: totalCheques - totalSusi,
+      ecartTotaux: (totalChequesC - totalSusiC) / 100,
       /* Les deux totaux ne sont comparables que si TOUT a ete lu et apparie.
          Sinon le total des cheques est simplement incomplet, et l'ecart ne veut
          rien dire : il faut lire les constats client par client. */
@@ -1327,8 +1337,10 @@
     ['gravite', 'Gravité'], ['type', 'Problème rencontré'], ['client', 'Client'],
     ['lot', 'Lot SUSI'], ['ligneSusi', 'Ligne SUSI'], ['source', 'Fichier SUSI'],
     ['pages', 'Pages du PDF'], ['noCommande', 'N° commande'], ['numClient', 'N° client'],
-    ['montantCheque', 'Chèque (chiffres)'], ['montantLettres', 'Chèque (lettres)'],
-    ['sommeLettres', 'Somme en toutes lettres'], ['totalBDC', 'Total bon de commande'],
+    ['montantCheque', 'Chèque (chiffres) — RETENU'],
+    ['montantLettres', 'Chèque (lettres) — indication'],
+    ['sommeLettres', 'Somme en toutes lettres (indication)'],
+    ['totalBDC', 'Total bon de commande'],
     ['susiNet', 'Montant saisi SUSI'], ['correction', 'Montant corrigé'],
     ['ecart', 'Écart (€)'], ['texte', 'Constat'], ['solution', 'Solution appliquée']
   ];
@@ -1357,7 +1369,7 @@
   racine.AFM = {
     decoder: decoder, sansAccent: sansAccent,
     lireCSV: lireCSV, lireXLS: lireXLS, lireXLSX: lireXLSX,
-    montant: montant, eur: eur, memeMontant: memeMontant,
+    montant: montant, eur: eur, memeMontant: memeMontant, cts: cts,
     montantEnLettres: montantEnLettres,
     motsNom: motsNom, estBeneficiaire: estBeneficiaire, normaliserId: normaliserId,
     lireSUSI: lireSUSI, lireExtraction: lireExtraction,

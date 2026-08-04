@@ -289,6 +289,20 @@ summary::marker { content: ""; }
 .colonne dd { margin: 0; font-family: var(--mono); font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere; }
 .colonne dd.pivot { font-weight: 650; }
+.colonne dd.retenu { font-weight: 650; color: var(--vert); }
+.colonne dt .note { display: block; font-size: 10.5px; color: var(--encre-tenue);
+  font-family: var(--mono); letter-spacing: .03em; }
+
+/* La somme en lettres reste lue et exportee, mais elle ne fait pas reference :
+   on la masque pour qu'elle n'attire pas l'oeil, sans jamais la supprimer. */
+.voile { display: inline-flex; align-items: baseline; gap: 7px; }
+.voile > .valeur { filter: blur(4.5px); opacity: .55; transition: filter .12s, opacity .12s;
+  user-select: none; }
+.voile[data-vu="1"] > .valeur { filter: none; opacity: 1; user-select: text; }
+.voile > button.oeil { font: 600 9.5px var(--mono); letter-spacing: .08em;
+  text-transform: uppercase; padding: 1px 5px; border-radius: 2px;
+  border: 1px solid var(--filet-fort); background: transparent; color: var(--encre-tenue); }
+.voile > button.oeil:hover { border-color: var(--tampon); color: var(--tampon); }
 .colonne dd.faux { color: var(--rouge); }
 .colonne dd.juste { color: var(--vert); }
 .colonne dd.vide { color: var(--encre-tenue); }
@@ -401,15 +415,16 @@ footer a { color: var(--tampon); }
       diffèrent, le constat nomme la source qui fait foi.</p>
     <div class="methode">
       <article>
-        <h3>La somme en lettres</h3>
-        <p>Le montant écrit à la main est relu et converti en nombre, fautes d'orthographe
-          comprises — <code>quatres vingt huits</code> vaut 88. C'est ce montant que la banque
-          retient en cas de litige.</p>
+        <h3>Le montant en chiffres fait foi</h3>
+        <p>C'est lui, et lui seul, qui sert de référence : celui du chèque, à défaut le total du
+          bon de commande. Les deux sont extraits en chiffres, donc fiables.</p>
       </article>
       <article>
-        <h3>Lettres contre chiffres</h3>
-        <p>Sur le chèque même. Un écart signale que le client s'est trompé : il faut trancher
-          avant de corriger la saisie.</p>
+        <h3>La somme en lettres reste, masquée</h3>
+        <p>Elle est lue, exportée et affichable d'un clic, mais elle ne corrige rien : l'OCR la
+          tronque trop souvent — <code>quarante huit E. quatres</code> se lit 48,04 quand le
+          chèque porte 48,88. Corriger une saisie juste d'après une lecture approximative serait
+          pire que ne rien faire.</p>
       </article>
       <article>
         <h3>Bon de commande contre chèque</h3>
@@ -417,8 +432,9 @@ footer a { color: var(--tampon); }
       </article>
       <article>
         <h3>Chèque contre saisie SUSI</h3>
-        <p>Le cœur du contrôle. Le chèque fait foi : quand SUSI porte autre chose, le montant
-          corrigé est calculé et l'écart chiffré.</p>
+        <p>Le cœur du contrôle. Quand SUSI porte autre chose que le montant en chiffres, le
+          montant corrigé est calculé et l'écart chiffré <strong>au centime</strong> : les sommes
+          sont comptées en centimes entiers, jamais arrondies.</p>
       </article>
       <article>
         <h3>Identité du client</h3>
@@ -792,6 +808,42 @@ function ligneDef(dl, k, v, classe) {
   dl.appendChild(dd);
 }
 
+/** Ajoute une ligne dont la valeur est masquee derriere un voile, avec un
+ *  bouton pour la reveler. Rien n'est supprime : la valeur est dans le DOM, dans
+ *  l'export, et lisible d'un clic. */
+function voile(dl, cle, note, valeur) {
+  var dt = document.createElement('dt');
+  dt.appendChild(document.createTextNode(cle));
+  dt.appendChild(texte(document.createElement('span'), note)).className = 'note';
+  dl.appendChild(dt);
+
+  var dd = document.createElement('dd');
+  if (valeur == null || valeur === '') {
+    dd.className = 'vide';
+    dd.textContent = '—';
+    dl.appendChild(dd);
+    return;
+  }
+  var w = document.createElement('span');
+  w.className = 'voile';
+  w.setAttribute('data-vu', '0');
+  w.appendChild(texte(document.createElement('span'), String(valeur))).className = 'valeur';
+  var b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'oeil';
+  b.textContent = 'voir';
+  b.setAttribute('aria-label', 'Afficher ' + cle.toLowerCase());
+  b.onclick = function (e) {
+    e.preventDefault();
+    var vu = w.getAttribute('data-vu') === '1';
+    w.setAttribute('data-vu', vu ? '0' : '1');
+    b.textContent = vu ? 'voir' : 'cacher';
+  };
+  w.appendChild(b);
+  dd.appendChild(w);
+  dl.appendChild(dd);
+}
+
 function colonne(titre, paires) {
   var d = document.createElement('div');
   d.className = 'colonne';
@@ -854,15 +906,17 @@ function rendreConstat(c) {
 
   var conf = document.createElement('div');
   conf.className = 'confront';
-  conf.appendChild(colonne('Chèque', [
-    ['En chiffres', c.montantCheque == null ? '' : eur(c.montantCheque),
-      c.montantLettres != null && c.montantCheque != null
-        && !AFM.memeMontant(c.montantCheque, c.montantLettres) ? 'faux' : ''],
-    ['En lettres', c.montantLettres == null ? '' : eur(c.montantLettres), 'pivot'],
-    ['Écrit', c.sommeLettres]
-  ]));
+  var colCheque = colonne('Chèque', [
+    ['En chiffres', c.montantCheque == null ? '' : eur(c.montantCheque), 'retenu']
+  ]);
+  /* La somme en lettres, masquee : c'est une indication, pas la reference. */
+  var dlCheque = colCheque.querySelector('dl');
+  voile(dlCheque, 'En lettres', 'indication',
+        c.montantLettres == null ? '' : eur(c.montantLettres));
+  voile(dlCheque, 'Écrit', 'tel que lu', c.sommeLettres);
+  conf.appendChild(colCheque);
   conf.appendChild(colonne('Bon de commande', [
-    ['Total', c.totalBDC == null ? '' : eur(c.totalBDC)],
+    ['Total', c.totalBDC == null ? '' : eur(c.totalBDC), 'retenu'],
     ['N° commande', c.noCommande],
     ['N° client', c.numClient],
     ['Pages du PDF', c.pages]
