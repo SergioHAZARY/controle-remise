@@ -1,0 +1,975 @@
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Contrôle des remises — rapprochement chèques / SUSI</title>
+<meta name="description" content="Rapproche l'extraction des bons de commande et des chèques avec les exports SUSI, et propose la correction des montants.">
+
+<style>
+/* ==========================================================================
+   Identité : le bordereau de remise de chèques.
+   Fond en teinte de sûreté (le vert-bleu pâle du papier chèque), encre presque
+   noire virée cyan, encre violette de tampon pour l'accent. Les chiffres et les
+   références sont en caractères à chasse fixe — comme la ligne CMC7 au bas d'un
+   chèque : c'est ce qui donne sa texture à la page.
+   ========================================================================== */
+:root {
+  --papier:      #EDF1F0;
+  --carte:       #FBFCFC;
+  --carte-creux: #F3F6F5;
+  --encre:       #141A1C;
+  --encre-douce: #4C5A5C;
+  --encre-tenue: #7A8A8B;
+  --filet:       #D3DCDA;
+  --filet-fort:  #BAC7C5;
+  --tampon:      #5B3A78;
+  --tampon-pale: #EDE4F4;
+
+  --rouge:       #A31E14;
+  --rouge-pale:  #FBE9E7;
+  --ocre:        #855400;
+  --ocre-pale:   #FBF0DC;
+  --bleu:        #1B4F72;
+  --bleu-pale:   #E7EFF5;
+  --vert:        #1A6047;
+  --vert-pale:   #E4F0EA;
+  --gris-pale:   #EAEEED;
+
+  --sans: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --mono: "Cascadia Mono", Consolas, ui-monospace, "SF Mono", "Liberation Mono", monospace;
+
+  --sur-tampon: #FFFFFF;
+  --r: 3px;
+  --ombre: 0 1px 2px rgba(20, 26, 28, .06), 0 6px 18px -10px rgba(20, 26, 28, .18);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --papier:      #0F1514;
+    --carte:       #161E1D;
+    --carte-creux: #1B2423;
+    --encre:       #E4EBE9;
+    --encre-douce: #A3B2B0;
+    --encre-tenue: #758482;
+    --filet:       #2A3634;
+    --filet-fort:  #3B4A48;
+    --tampon:      #C0A0DC;
+    --tampon-pale: #2A2036;
+    --sur-tampon:  #12191B;
+
+    --rouge:       #F0857A;
+    --rouge-pale:  #33191A;
+    --ocre:        #E0B45E;
+    --ocre-pale:   #2E2515;
+    --bleu:        #8CBEDF;
+    --bleu-pale:   #16262F;
+    --vert:        #74C6A2;
+    --vert-pale:   #14261F;
+    --gris-pale:   #1E2726;
+    --ombre: 0 1px 2px rgba(0, 0, 0, .4), 0 8px 24px -12px rgba(0, 0, 0, .6);
+  }
+}
+:root[data-theme="light"] {
+  --papier: #EDF1F0; --carte: #FBFCFC; --carte-creux: #F3F6F5;
+  --encre: #141A1C; --encre-douce: #4C5A5C; --encre-tenue: #7A8A8B;
+  --filet: #D3DCDA; --filet-fort: #BAC7C5; --tampon: #5B3A78; --tampon-pale: #EDE4F4; --sur-tampon: #FFFFFF;
+  --rouge: #A31E14; --rouge-pale: #FBE9E7; --ocre: #855400; --ocre-pale: #FBF0DC;
+  --bleu: #1B4F72; --bleu-pale: #E7EFF5; --vert: #1A6047; --vert-pale: #E4F0EA;
+  --gris-pale: #EAEEED;
+  --ombre: 0 1px 2px rgba(20, 26, 28, .06), 0 6px 18px -10px rgba(20, 26, 28, .18);
+}
+:root[data-theme="dark"] {
+  --papier: #0F1514; --carte: #161E1D; --carte-creux: #1B2423;
+  --encre: #E4EBE9; --encre-douce: #A3B2B0; --encre-tenue: #758482;
+  --filet: #2A3634; --filet-fort: #3B4A48; --tampon: #C0A0DC; --tampon-pale: #2A2036; --sur-tampon: #12191B;
+  --rouge: #F0857A; --rouge-pale: #33191A; --ocre: #E0B45E; --ocre-pale: #2E2515;
+  --bleu: #8CBEDF; --bleu-pale: #16262F; --vert: #74C6A2; --vert-pale: #14261F;
+  --gris-pale: #1E2726;
+  --ombre: 0 1px 2px rgba(0, 0, 0, .4), 0 8px 24px -12px rgba(0, 0, 0, .6);
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--papier);
+  color: var(--encre);
+  font: 15px/1.55 var(--sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+.enveloppe { max-width: 1180px; margin: 0 auto; padding: 0 20px 72px; }
+
+/* --- Bandeau : le talon du bordereau ------------------------------------- */
+.bandeau { position: relative; overflow: hidden; border-bottom: 1px solid var(--filet); background: var(--carte); }
+#guilloche { position: absolute; inset: 0; width: 100%; height: 100%; opacity: .5; pointer-events: none; }
+.bandeau-fond { position: relative; max-width: 1180px; margin: 0 auto; padding: 26px 20px 22px;
+  display: flex; flex-wrap: wrap; gap: 18px; align-items: flex-end; justify-content: space-between; }
+.titre-bloc { max-width: 60ch; }
+.eyebrow { font: 600 11px/1.2 var(--mono); letter-spacing: .16em; text-transform: uppercase;
+  color: var(--tampon); margin: 0 0 8px; }
+h1 { margin: 0 0 6px; font-size: clamp(22px, 3.2vw, 30px); font-weight: 650;
+  letter-spacing: -.02em; text-wrap: balance; }
+.chapeau { margin: 0; color: var(--encre-douce); font-size: 14.5px; max-width: 62ch; }
+
+.cachet { flex: 0 0 auto; border: 1.5px solid var(--tampon); color: var(--tampon);
+  border-radius: var(--r); padding: 8px 12px; font: 600 10.5px/1.35 var(--mono);
+  letter-spacing: .1em; text-transform: uppercase; text-align: center; transform: rotate(-1.2deg);
+  background: var(--tampon-pale); }
+.cachet b { display: block; font-size: 12px; letter-spacing: .04em; }
+
+/* --- Dépôt des fichiers -------------------------------------------------- */
+.section { margin-top: 30px; }
+.section > h2 { margin: 0 0 4px; font-size: 12px; font-weight: 600; font-family: var(--mono);
+  letter-spacing: .14em; text-transform: uppercase; color: var(--encre-tenue); }
+.section > .aide { margin: 0 0 14px; color: var(--encre-douce); font-size: 14px; max-width: 74ch; }
+
+.fentes { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+
+.fente { position: relative; background: var(--carte); border: 1px solid var(--filet);
+  border-radius: var(--r); padding: 16px 16px 14px; display: flex; flex-direction: column; gap: 10px;
+  transition: border-color .15s, background .15s; }
+.fente::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px;
+  background: var(--filet-fort); border-radius: var(--r) 0 0 var(--r); }
+.fente.pleine::before { background: var(--vert); }
+.fente.survol { border-color: var(--tampon); background: var(--tampon-pale); }
+.fente h3 { margin: 0; font-size: 14.5px; font-weight: 650; letter-spacing: -.01em; }
+.fente .quoi { margin: 0; color: var(--encre-douce); font-size: 13.5px; }
+.fente .formats { font-family: var(--mono); font-size: 11.5px; color: var(--encre-tenue);
+  letter-spacing: .04em; }
+.fente .rangee { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: auto; }
+
+button, .bouton { font: 600 13px var(--sans); border-radius: var(--r); border: 1px solid var(--filet-fort);
+  background: var(--carte-creux); color: var(--encre); padding: 7px 13px; cursor: pointer;
+  transition: background .15s, border-color .15s, color .15s; }
+button:hover, .bouton:hover { border-color: var(--tampon); color: var(--tampon); }
+button:focus-visible, .bouton:focus-visible, input:focus-visible, summary:focus-visible {
+  outline: 2px solid var(--tampon); outline-offset: 2px; }
+button.principal { background: var(--tampon); border-color: var(--tampon); color: var(--sur-tampon); }
+button.principal:hover { filter: brightness(1.08); border-color: var(--tampon); color: var(--sur-tampon); }
+button[disabled] { opacity: .45; cursor: not-allowed; }
+button[disabled]:hover { border-color: var(--filet-fort); color: var(--encre); }
+
+.depots { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.depots li { display: flex; gap: 8px; align-items: baseline; font-family: var(--mono);
+  font-size: 12px; color: var(--encre-douce); }
+.depots .ok { color: var(--vert); }
+.depots .ko { color: var(--rouge); }
+
+/* --- Tuiles de synthèse -------------------------------------------------- */
+.tuiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.tuile { background: var(--carte); border: 1px solid var(--filet); border-radius: var(--r);
+  padding: 13px 14px; display: flex; flex-direction: column; gap: 3px; }
+.tuile .k { font: 600 10.5px var(--mono); letter-spacing: .1em; text-transform: uppercase;
+  color: var(--encre-tenue); }
+.tuile .v { font: 650 26px/1.05 var(--mono); font-variant-numeric: tabular-nums;
+  letter-spacing: -.02em; }
+.tuile .n { font-size: 12px; color: var(--encre-douce); }
+.tuile.alerte { border-color: var(--rouge); background: var(--rouge-pale); }
+.tuile.alerte .v, .tuile.alerte .k { color: var(--rouge); }
+.tuile.bien { border-color: var(--vert); background: var(--vert-pale); }
+.tuile.bien .v, .tuile.bien .k { color: var(--vert); }
+
+/* --- Couverture : ce que les totaux valent vraiment ---------------------- */
+.couverture { margin-top: 10px; border: 1px solid var(--filet); border-left: 3px solid var(--filet-fort);
+  border-radius: var(--r); background: var(--carte); padding: 12px 14px; }
+.couverture.incomplet { border-left-color: var(--ocre); background: var(--ocre-pale); }
+.couverture.complet { border-left-color: var(--vert); background: var(--vert-pale); }
+.titre-couv { margin: 0 0 5px; font: 600 12px var(--mono); letter-spacing: .03em;
+  font-variant-numeric: tabular-nums; }
+.couverture.incomplet .titre-couv { color: var(--ocre); }
+.couverture.complet .titre-couv { color: var(--vert); }
+.texte-couv { margin: 0; font-size: 13.5px; color: var(--encre-douce); max-width: 90ch; }
+
+
+/* --- Le pont entre les deux totaux -------------------------------------- */
+.pont { margin-top: 12px; border: 1px solid var(--filet); border-radius: var(--r);
+  background: var(--carte); overflow: hidden; }
+.chapeau-pont { padding: 12px 14px 10px; border-bottom: 1px solid var(--filet); }
+.chapeau-pont h3 { margin: 0 0 3px; font-size: 14.5px; font-weight: 650; }
+.chapeau-pont p { margin: 0; font-size: 13.5px; color: var(--encre-douce); max-width: 82ch; }
+
+.rang { display: grid; grid-template-columns: minmax(0, 1fr) auto 132px;
+  gap: 10px; align-items: baseline; padding: 9px 14px; }
+.rang .quoi3 { min-width: 0; }
+.rang .quoi3 b { font-weight: 650; }
+.rang .quoi3 small { display: block; color: var(--encre-tenue); font-size: 12.5px; }
+.rang .combien { font: 11.5px var(--mono); color: var(--encre-tenue); white-space: nowrap; }
+.rang .somme { font: 650 14px var(--mono); font-variant-numeric: tabular-nums;
+  text-align: right; white-space: nowrap; }
+.rang.borne { background: var(--carte-creux); }
+.rang.borne .somme { font-size: 15.5px; }
+.rang.arrivee { border-top: 2px solid var(--encre); }
+.rang .somme.pos { color: var(--rouge); }
+.rang .somme.neg { color: var(--bleu); }
+
+details.poste { border-top: 1px solid var(--filet); }
+details.poste > summary { padding: 0; display: block; }
+details.poste > summary::-webkit-details-marker { display: none; }
+details.poste > summary .rang { cursor: pointer; }
+details.poste > summary .rang:hover { background: var(--carte-creux); }
+details.poste[open] > summary .rang { background: var(--carte-creux); }
+.flecheur::before { content: "\25B8  "; color: var(--tampon); }
+details.poste[open] .flecheur::before { content: "\25BE  "; }
+.entrees { list-style: none; margin: 0; padding: 2px 14px 11px 30px;
+  display: flex; flex-direction: column; gap: 3px; }
+.entrees li { display: grid; grid-template-columns: minmax(0, 1fr) 116px; gap: 10px;
+  font-size: 13px; align-items: baseline; }
+.entrees .nom-c { overflow-wrap: anywhere; }
+.entrees .nom-c small { display: block; color: var(--encre-tenue);
+  font-family: var(--mono); font-size: 11.5px; }
+.entrees .m { font: 13px var(--mono); font-variant-numeric: tabular-nums; text-align: right; }
+.entrees .m.pos { color: var(--rouge); }
+.entrees .m.neg { color: var(--bleu); }
+
+.controle-pont { padding: 9px 14px; font: 11.5px var(--mono); letter-spacing: .03em; }
+.controle-pont.ok { color: var(--vert); background: var(--vert-pale); }
+.controle-pont.ko { color: var(--rouge); background: var(--rouge-pale); }
+
+/* --- Filtres ------------------------------------------------------------- */
+.barre { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+.puce { font: 600 11.5px var(--mono); letter-spacing: .06em; text-transform: uppercase;
+  border: 1px solid var(--filet-fort); background: var(--carte); color: var(--encre-douce);
+  border-radius: 999px; padding: 5px 11px; cursor: pointer; }
+.puce[aria-pressed="true"] { background: var(--encre); color: var(--papier); border-color: var(--encre); }
+.puce .compte { font-variant-numeric: tabular-nums; opacity: .7; margin-left: 5px; }
+input[type="search"] { font: 13px var(--sans); padding: 6px 10px; border-radius: var(--r);
+  border: 1px solid var(--filet-fort); background: var(--carte); color: var(--encre); min-width: 200px; }
+.espaceur { flex: 1 1 auto; }
+
+/* --- Constats ------------------------------------------------------------ */
+.constats { display: flex; flex-direction: column; gap: 6px; }
+
+details.constat { background: var(--carte); border: 1px solid var(--filet); border-radius: var(--r);
+  border-left: 3px solid var(--filet-fort); }
+details.constat[open] { box-shadow: var(--ombre); }
+details.constat.g-CORRECTION   { border-left-color: var(--rouge); }
+details.constat.g-NONSAISI     { border-left-color: var(--rouge); }
+details.constat.g-AARBITRER    { border-left-color: var(--ocre); }
+details.constat.g-AVERIFIER    { border-left-color: var(--bleu); }
+details.constat.g-AREEXTRAIRE  { border-left-color: var(--ocre); }
+details.constat.g-CONFORME     { border-left-color: var(--vert); }
+
+summary { cursor: pointer; padding: 11px 14px; display: grid; gap: 4px 14px;
+  grid-template-columns: 116px minmax(0, 1fr) auto; align-items: baseline; }
+summary::-webkit-details-marker { display: none; }
+summary::marker { content: ""; }
+
+.etiquette { font: 600 10px var(--mono); letter-spacing: .09em; text-transform: uppercase;
+  padding: 3px 7px; border-radius: var(--r); text-align: center; white-space: nowrap; }
+.e-CORRECTION  { background: var(--rouge-pale); color: var(--rouge); }
+.e-NONSAISI    { background: var(--rouge-pale); color: var(--rouge); }
+.e-AARBITRER   { background: var(--ocre-pale);  color: var(--ocre); }
+.e-AVERIFIER   { background: var(--bleu-pale);  color: var(--bleu); }
+.e-AREEXTRAIRE { background: var(--ocre-pale);  color: var(--ocre); }
+.e-CONFORME    { background: var(--vert-pale);  color: var(--vert); }
+
+.entete-constat { min-width: 0; }
+.entete-constat .qui { font-weight: 650; letter-spacing: -.01em; }
+.entete-constat .quoi2 { color: var(--encre-douce); font-size: 13.5px; }
+.entete-constat .loc { font: 11.5px var(--mono); color: var(--encre-tenue); letter-spacing: .03em; }
+.mouvement { font: 600 13.5px var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap;
+  text-align: right; }
+.mouvement .de { color: var(--encre-tenue); text-decoration: line-through; }
+.mouvement .vers { color: var(--rouge); }
+.mouvement .plat { color: var(--encre-douce); }
+
+.corps { padding: 0 14px 14px; border-top: 1px dashed var(--filet); margin-top: 2px; }
+.corps .explique { margin: 12px 0 0; }
+.corps .explique p { margin: 0 0 6px; }
+.corps .explique .titre-mini { font: 600 10.5px var(--mono); letter-spacing: .1em;
+  text-transform: uppercase; color: var(--encre-tenue); margin-bottom: 3px; }
+
+.confront { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px;
+  margin-top: 12px; }
+.colonne { background: var(--carte-creux); border: 1px solid var(--filet); border-radius: var(--r);
+  padding: 10px 11px; }
+.colonne h4 { margin: 0 0 7px; font: 600 10.5px var(--mono); letter-spacing: .1em;
+  text-transform: uppercase; color: var(--tampon); }
+.colonne dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; font-size: 13px; }
+.colonne dt { color: var(--encre-tenue); }
+.colonne dd { margin: 0; font-family: var(--mono); font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere; }
+.colonne dd.pivot { font-weight: 650; }
+.colonne dd.faux { color: var(--rouge); }
+.colonne dd.juste { color: var(--vert); }
+.colonne dd.vide { color: var(--encre-tenue); }
+
+.rien { text-align: center; padding: 44px 20px; color: var(--encre-douce);
+  border: 1px dashed var(--filet-fort); border-radius: var(--r); background: var(--carte); }
+
+/* --- Méthode ------------------------------------------------------------- */
+.methode { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.methode article { background: var(--carte); border: 1px solid var(--filet); border-radius: var(--r);
+  padding: 13px 14px; }
+.methode h3 { margin: 0 0 5px; font-size: 14px; font-weight: 650; }
+.methode p { margin: 0; font-size: 13.5px; color: var(--encre-douce); }
+.methode code { font-family: var(--mono); font-size: 12.5px; background: var(--gris-pale);
+  padding: 1px 4px; border-radius: 2px; }
+
+footer { margin-top: 44px; padding-top: 16px; border-top: 1px solid var(--filet);
+  color: var(--encre-tenue); font-size: 12.5px; display: flex; gap: 14px; flex-wrap: wrap; }
+footer a { color: var(--tampon); }
+
+.avis { border: 1px solid var(--rouge); background: var(--rouge-pale); color: var(--rouge);
+  border-radius: var(--r); padding: 11px 13px; font-size: 13.5px; margin-top: 12px; }
+.cachotte { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+
+@media (max-width: 640px) {
+  summary { grid-template-columns: 1fr; }
+  .mouvement { text-align: left; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+
+<header class="bandeau">
+  <canvas id="guilloche" aria-hidden="true"></canvas>
+  <div class="bandeau-fond">
+    <div class="titre-bloc">
+      <p class="eyebrow">Contrôle des remises de chèques</p>
+      <h1>Bons de commande, chèques et saisie SUSI, confrontés ligne à ligne</h1>
+      <p class="chapeau">Déposez l'extraction du PDF et les exports SUSI du même lot. Le contrôle
+        relit la somme écrite en toutes lettres sur chaque chèque, la rapproche du bon de commande
+        et de la saisie, puis propose le montant corrigé.</p>
+    </div>
+    <p class="cachet">Traitement local<b>Rien n'est envoyé</b>aucun serveur</p>
+  </div>
+</header>
+
+<main class="enveloppe">
+
+  <section class="section">
+    <h2>Pièces à déposer</h2>
+    <p class="aide">Les deux pièces portent le même lot, par exemple
+      <code>09072026FR ATLAS III FID 50CH22</code>. Un lot scindé en
+      <code>SUSI 1</code> et <code>SUSI 2</code> se dépose en une seule fois.</p>
+
+    <div class="fentes">
+      <div class="fente" id="fente-csv">
+        <h3>Extraction du PDF</h3>
+        <p class="quoi">Le fichier produit par votre extracteur : une ligne par page, chèques et
+          bons de commande mêlés.</p>
+        <p class="formats">.csv · une ligne par page</p>
+        <div class="rangee">
+          <button type="button" id="btn-csv">Choisir le fichier</button>
+          <input type="file" id="in-csv" accept=".csv,.txt,text/csv" class="cachotte">
+        </div>
+        <ul class="depots" id="liste-csv"></ul>
+      </div>
+
+      <div class="fente" id="fente-susi">
+        <h3>Exports SUSI</h3>
+        <p class="quoi">Le détail des paiements enregistrés, tel que SUSI l'exporte. Plusieurs
+          fichiers acceptés pour un lot scindé.</p>
+        <p class="formats">.xls · .xlsx · .csv</p>
+        <div class="rangee">
+          <button type="button" id="btn-susi">Choisir les fichiers</button>
+          <input type="file" id="in-susi" accept=".xls,.xlsx,.csv" multiple class="cachotte">
+        </div>
+        <ul class="depots" id="liste-susi"></ul>
+      </div>
+    </div>
+
+    <div class="rangee" style="margin-top:14px">
+      <button type="button" class="principal" id="btn-lancer" disabled>Lancer le contrôle</button>
+      <button type="button" id="btn-vider">Vider</button>
+    </div>
+    <div id="erreur"></div>
+  </section>
+
+  <section class="section" id="bloc-bilan" hidden>
+    <h2>Ce que le contrôle a trouvé</h2>
+    <div class="tuiles" id="tuiles"></div>
+    <div id="pont"></div>
+    <div id="couverture"></div>
+  </section>
+
+  <section class="section" id="bloc-constats" hidden>
+    <h2>Constats</h2>
+    <div class="barre" id="filtres"></div>
+    <div class="barre">
+      <input type="search" id="recherche" placeholder="Chercher un client, un lot, un montant…"
+             aria-label="Chercher dans les constats">
+      <span class="espaceur"></span>
+      <button type="button" id="btn-tout">Tout déplier</button>
+      <button type="button" id="btn-export">Exporter en Excel (.csv)</button>
+    </div>
+    <div class="constats" id="constats"></div>
+  </section>
+
+  <section class="section">
+    <h2>Les six contrôles</h2>
+    <p class="aide">Chacun compare deux sources qui devraient dire la même chose. Quand elles
+      diffèrent, le constat nomme la source qui fait foi.</p>
+    <div class="methode">
+      <article>
+        <h3>La somme en lettres</h3>
+        <p>Le montant écrit à la main est relu et converti en nombre, fautes d'orthographe
+          comprises — <code>quatres vingt huits</code> vaut 88. C'est ce montant que la banque
+          retient en cas de litige.</p>
+      </article>
+      <article>
+        <h3>Lettres contre chiffres</h3>
+        <p>Sur le chèque même. Un écart signale que le client s'est trompé : il faut trancher
+          avant de corriger la saisie.</p>
+      </article>
+      <article>
+        <h3>Bon de commande contre chèque</h3>
+        <p>Le total commandé, port et options compris, doit égaler le chèque joint.</p>
+      </article>
+      <article>
+        <h3>Chèque contre saisie SUSI</h3>
+        <p>Le cœur du contrôle. Le chèque fait foi : quand SUSI porte autre chose, le montant
+          corrigé est calculé et l'écart chiffré.</p>
+      </article>
+      <article>
+        <h3>Identité du client</h3>
+        <p>Nom et numéro client sont comparés entre le bon de commande et SUSI. Un chiffre
+          transposé sur un numéro à huit positions passe autrement inaperçu.</p>
+      </article>
+      <article>
+        <h3>Rien d'oublié</h3>
+        <p>Un paiement présent dans le PDF mais absent de SUSI, une saisie sans bon de commande,
+          une page que l'extracteur n'a pas lue : chaque manque est nommé.</p>
+      </article>
+    </div>
+  </section>
+
+  <footer>
+    <span>Les fichiers sont lus dans votre navigateur. Aucune donnée ne sort de ce poste.</span>
+    <span class="espaceur"></span>
+    <span>Outil interne — lots <code>AA</code></span>
+  </footer>
+</main>
+
+<script src="moteur.js"></script>
+<script>
+'use strict';
+
+/* --- Guilloche : les fines ondes d'un papier chèque. Un seul ornement, tenu. */
+(function guilloche() {
+  var c = document.getElementById('guilloche');
+  if (!c) return;
+  function dessine() {
+    var p = c.parentElement.getBoundingClientRect();
+    var d = Math.min(window.devicePixelRatio || 1, 2);
+    c.width = Math.max(1, p.width * d); c.height = Math.max(1, p.height * d);
+    var g = c.getContext('2d');
+    if (!g) return;
+    g.scale(d, d);
+    var sombre = matchMedia('(prefers-color-scheme: dark)').matches;
+    var force = document.documentElement.getAttribute('data-theme');
+    if (force) sombre = force === 'dark';
+    g.strokeStyle = sombre ? 'rgba(192,160,220,.10)' : 'rgba(91,58,120,.09)';
+    g.lineWidth = .6;
+    for (var k = 0; k < 26; k++) {
+      g.beginPath();
+      for (var x = 0; x <= p.width; x += 3) {
+        var y = p.height / 2
+          + Math.sin(x / 108 + k * 0.45) * (13 + k * 1.7)
+          + Math.sin(x / 37 - k * 0.3) * 5;
+        x ? g.lineTo(x, y) : g.moveTo(x, y);
+      }
+      g.stroke();
+    }
+  }
+  dessine();
+  var t; addEventListener('resize', function () { clearTimeout(t); t = setTimeout(dessine, 150); });
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', dessine);
+  new MutationObserver(dessine).observe(document.documentElement, {
+    attributes: true, attributeFilter: ['data-theme']
+  });
+})();
+
+/* ======================================================================== */
+
+var etat = { csv: null, susi: [], resultat: null, filtre: 'TOUT', recherche: '' };
+
+var $ = function (id) { return document.getElementById(id); };
+function texte(el, t) { el.textContent = t; return el; }
+function vide(el) { while (el.firstChild) el.removeChild(el.firstChild); return el; }
+function cle(g) { return String(g).replace(/\s+/g, ''); }
+function eur(v) { return v == null || v === '' ? '—' : AFM.eur(v).replace('.', ',') + ' €'; }
+
+function octets(fichier) {
+  return new Promise(function (ok, ko) {
+    var r = new FileReader();
+    r.onload = function () { ok(new Uint8Array(r.result)); };
+    r.onerror = function () { ko(new Error('Lecture impossible : ' + fichier.name)); };
+    r.readAsArrayBuffer(fichier);
+  });
+}
+
+/** Ouvre un fichier selon son format et rend une liste de feuilles. */
+function feuilles(fichier) {
+  return octets(fichier).then(function (o) {
+    var nom = fichier.name.toLowerCase();
+    if (/\.xlsx$/.test(nom)) return AFM.lireXLSX(o);
+    if (/\.xls$/.test(nom)) return AFM.lireXLS(o);
+    if (/\.csv$|\.txt$/.test(nom)) {
+      var c = AFM.lireCSV(AFM.decoder(o));
+      var grille = [c.entetes].concat(c.lignes.map(function (l) {
+        return c.entetes.map(function (h) { return l[h]; });
+      }));
+      return [{ nom: fichier.name, grille: grille }];
+    }
+    throw new Error('Format non reconnu : ' + fichier.name);
+  });
+}
+
+function avis(message) {
+  var z = $('erreur');
+  vide(z);
+  if (!message) return;
+  var d = document.createElement('div');
+  d.className = 'avis';
+  d.textContent = message;
+  z.appendChild(d);
+}
+
+/* --- Dépôts -------------------------------------------------------------- */
+
+function listeDepots(ul, entrees) {
+  vide(ul);
+  entrees.forEach(function (e) {
+    var li = document.createElement('li');
+    var s = document.createElement('span');
+    s.className = e.ok ? 'ok' : 'ko';
+    s.textContent = e.ok ? '✓' : '✕';
+    li.appendChild(s);
+    li.appendChild(document.createTextNode(e.libelle));
+    ul.appendChild(li);
+  });
+}
+
+function prendreCSV(fichier) {
+  avis('');
+  return octets(fichier).then(function (o) {
+    var c = AFM.lireCSV(AFM.decoder(o));
+    var ex = AFM.lireExtraction(c);
+    etat.csv = { nom: fichier.name, extraction: ex };
+    $('fente-csv').classList.add('pleine');
+    listeDepots($('liste-csv'), [
+      { ok: true, libelle: fichier.name },
+      { ok: true, libelle: ex.pages.length + ' pages · ' + ex.paires.length + ' paires reconstituées' },
+      { ok: !ex.erreurs.length, libelle: ex.erreurs.length
+          ? ex.erreurs.length + ' pages non extraites (' + AFM.resumerPages(ex.erreurs.map(function (p) { return p.page; })) + ')'
+          : 'toutes les pages extraites' }
+    ]);
+    majBouton();
+  }).catch(function (e) {
+    avis(e.message);
+    listeDepots($('liste-csv'), [{ ok: false, libelle: fichier.name + ' — ' + e.message }]);
+  });
+}
+
+function prendreSUSI(fichiers) {
+  avis('');
+  etat.susi = [];
+  var entrees = [];
+  return Array.prototype.reduce.call(fichiers, function (chaine, f) {
+    return chaine.then(function () {
+      return feuilles(f).then(function (fs) {
+        var s = AFM.lireSUSI(fs, f.name);
+        etat.susi.push(s);
+        entrees.push({ ok: true, libelle: f.name + ' — lot ' + (s.enteteLot.lot || '?')
+          + ' · ' + s.lignes.length + ' paiements' });
+      }).catch(function (e) {
+        entrees.push({ ok: false, libelle: f.name + ' — ' + e.message });
+      });
+    });
+  }, Promise.resolve()).then(function () {
+    listeDepots($('liste-susi'), entrees);
+    $('fente-susi').classList.toggle('pleine', etat.susi.length > 0);
+    majBouton();
+  });
+}
+
+function majBouton() {
+  $('btn-lancer').disabled = !(etat.csv && etat.susi.length);
+}
+
+/* --- Rendu --------------------------------------------------------------- */
+
+function tuile(k, v, n, classe) {
+  var d = document.createElement('div');
+  d.className = 'tuile' + (classe ? ' ' + classe : '');
+  d.appendChild(texte(document.createElement('span'), k)).className = 'k';
+  d.appendChild(texte(document.createElement('span'), v)).className = 'v';
+  if (n) d.appendChild(texte(document.createElement('span'), n)).className = 'n';
+  return d;
+}
+
+function rendreBilan(b) {
+  var z = vide($('tuiles'));
+  z.appendChild(tuile('Corrections', String(b.corrections),
+    b.montantCorrige ? eur(b.montantCorrige) + ' au total' : 'aucun écart de montant',
+    b.corrections ? 'alerte' : 'bien'));
+  z.appendChild(tuile('Non saisis', String(b.nonSaisis),
+    b.nonSaisis ? 'paiements absents de SUSI' : 'rien d’oublié',
+    b.nonSaisis ? 'alerte' : ''));
+  z.appendChild(tuile('À arbitrer', String(b.aArbitrer), 'chèques incohérents'));
+  z.appendChild(tuile('À vérifier', String(b.aVerifier), 'noms, numéros, totaux'));
+  z.appendChild(tuile('Conformes', String(b.conformes), 'les trois sources concordent', 'bien'));
+
+  /* Les deux totaux ne racontent pas la meme chose : celui de SUSI est un total
+     de controle, celui des cheques n'est que la somme de ce que la lecture a su
+     lire. On le dit sur la tuile elle-meme, pas en note de bas de page. */
+  z.appendChild(tuile('Total des chèques lus', eur(b.totalCheques),
+    b.chequesIllisibles
+      ? b.chequesLus + ' chèques lus, ' + b.chequesIllisibles + ' sans montant lisible'
+      : b.chequesLus + ' chèques, tous lisibles'));
+  z.appendChild(tuile('Total saisi SUSI', eur(b.totalSusi),
+    b.lignesSusi + ' lignes de paiement'));
+  z.appendChild(tuile('Écart des totaux',
+    (b.ecartTotaux > 0 ? '+' : '') + eur(b.ecartTotaux),
+    b.totauxComparables ? 'les deux sources sont complètes' : 'non concluant — voir ci-dessous',
+    b.totauxComparables ? (Math.abs(b.ecartTotaux) < 0.005 ? 'bien' : 'alerte') : ''));
+
+  rendrePont(etat.resultat.pont);
+  rendreCouverture(b);
+  $('bloc-bilan').hidden = false;
+}
+
+
+/** LE PONT ENTRE LES DEUX TOTAUX.
+ *  « Pourquoi 2 535,77 EUR d'un cote et 2 558,62 EUR de l'autre ? » On repond
+ *  poste par poste, et chaque poste s'ouvre sur les clients concernes. La
+ *  derniere ligne verifie que la somme retombe au centime : sans ce controle, un
+ *  pont n'est qu'une suite de nombres plausibles. */
+function rendrePont(p) {
+  var z = vide($('pont'));
+  if (!p.postes.length && Math.abs(p.ecart) < 0.005) return;
+
+  var d = document.createElement('div');
+  d.className = 'pont';
+
+  var ch = document.createElement('div');
+  ch.className = 'chapeau-pont';
+  ch.appendChild(texte(document.createElement('h3'),
+    'D’où vient l’écart de ' + eur(Math.abs(p.ecart)) + ' entre les deux totaux'));
+  ch.appendChild(texte(document.createElement('p'),
+    'Chaque poste explique une part de la différence. Cliquez un poste pour voir '
+    + 'les clients concernés, nom par nom et montant par montant.'));
+  d.appendChild(ch);
+
+  d.appendChild(rang('Total des chèques lus', null, p.chequesLus + ' chèques',
+    eur(p.depart), '', 'borne'));
+
+  p.postes.forEach(function (po) {
+    var det = document.createElement('details');
+    det.className = 'poste';
+    var som = document.createElement('summary');
+    som.appendChild(rang(po.libelle, po.question,
+      po.entrees.length + ' client' + (po.entrees.length > 1 ? 's' : ''),
+      (po.total >= 0 ? '+ ' : '− ') + eur(Math.abs(po.total)),
+      po.total >= 0 ? 'pos' : 'neg', '', true));
+    det.appendChild(som);
+
+    var ul = document.createElement('ul');
+    ul.className = 'entrees';
+    po.entrees.forEach(function (e) {
+      var li = document.createElement('li');
+      var n = document.createElement('span');
+      n.className = 'nom-c';
+      n.appendChild(texte(document.createElement('span'), e.client));
+      n.appendChild(texte(document.createElement('small'), e.detail));
+      li.appendChild(n);
+      var m = texte(document.createElement('span'),
+        (e.montant >= 0 ? '+ ' : '− ') + eur(Math.abs(e.montant)));
+      m.className = 'm ' + (e.montant >= 0 ? 'pos' : 'neg');
+      li.appendChild(m);
+      ul.appendChild(li);
+    });
+    det.appendChild(ul);
+    d.appendChild(det);
+  });
+
+  d.appendChild(rang('Total saisi SUSI', null, p.lignesSusi + ' lignes de paiement',
+    eur(p.arrivee), '', 'borne arrivee'));
+
+  var c = document.createElement('div');
+  c.className = 'controle-pont ' + (p.equilibre ? 'ok' : 'ko');
+  c.textContent = p.equilibre
+    ? '✓ Contrôle : la somme des postes retombe exactement sur le total SUSI.'
+    : '✕ Contrôle : il reste ' + eur(p.residu)
+      + ' inexpliqué. Signalez-le, c’est un défaut du programme.';
+  d.appendChild(c);
+
+  z.appendChild(d);
+}
+
+function rang(titre, sous, combien, somme, classeSomme, classeRang, flecheur) {
+  var r = document.createElement('div');
+  r.className = 'rang' + (classeRang ? ' ' + classeRang : '');
+  var q = document.createElement('span');
+  q.className = 'quoi3';
+  var b = texte(document.createElement('b'), titre);
+  if (flecheur) b.className = 'flecheur';
+  q.appendChild(b);
+  if (sous) q.appendChild(texte(document.createElement('small'), sous));
+  r.appendChild(q);
+  r.appendChild(texte(document.createElement('span'), combien)).className = 'combien';
+  var sp = texte(document.createElement('span'), somme);
+  sp.className = 'somme' + (classeSomme ? ' ' + classeSomme : '');
+  r.appendChild(sp);
+  return r;
+}
+
+/** Explique pourquoi le nombre de paires peut differer du nombre de paiements,
+ *  et si l'ecart des totaux veut dire quelque chose. C'est la question que l'on
+ *  se pose en premier devant deux totaux qui ne tombent pas juste. */
+function rendreCouverture(b) {
+  var z = vide($('couverture'));
+  var manques = [];
+  if (b.pagesNonExtraites) {
+    manques.push(b.pagesNonExtraites + ' page' + (b.pagesNonExtraites > 1 ? 's' : '')
+      + ' que l’extracteur n’a pas lue' + (b.pagesNonExtraites > 1 ? 's' : ''));
+  }
+  if (b.chequesIllisibles) {
+    manques.push(b.chequesIllisibles + ' chèque' + (b.chequesIllisibles > 1 ? 's' : '')
+      + ' sans montant lisible');
+  }
+  if (b.chequesSeuls) {
+    manques.push(b.chequesSeuls + ' chèque' + (b.chequesSeuls > 1 ? 's' : '')
+      + ' dont le bon de commande manque');
+  }
+  if (b.bdcSeuls) {
+    manques.push(b.bdcSeuls + ' bon' + (b.bdcSeuls > 1 ? 's' : '')
+      + ' de commande dont le chèque manque');
+  }
+
+  var d = document.createElement('div');
+  d.className = 'couverture' + (manques.length ? ' incomplet' : ' complet');
+
+  var t = document.createElement('p');
+  t.className = 'titre-couv';
+  t.textContent = b.paires + ' paires reconstituées, dont ' + b.pairesCompletes
+    + ' complètes  ·  ' + b.lignesSusi + ' paiements dans SUSI';
+  d.appendChild(t);
+
+  var q = document.createElement('p');
+  q.className = 'texte-couv';
+  if (!manques.length) {
+    q.textContent = 'Toutes les pages ont été lues et appariées : les deux totaux portent '
+      + 'sur les mêmes paiements, et le détail ci-dessus explique leur écart en entier.';
+  } else {
+    q.textContent = 'Il manque ' + manques.join(', ') + '. Un chèque dont le bon de commande '
+      + 'n’a pas été extrait forme sa propre paire : c’est ce qui explique un nombre de paires '
+      + 'différent du nombre de paiements. Le détail ci-dessus reste juste au centime, mais le '
+      + 'poste « saisies sans bon de commande » restera gonflé jusqu’à ce que les pages '
+      + 'manquantes soient réextraites.';
+  }
+  d.appendChild(q);
+  z.appendChild(d);
+}
+
+function rendreFiltres(constats) {
+  var z = vide($('filtres'));
+  var groupes = [['TOUT', 'Tout']].concat(AFM.GRAVITES.map(function (g) {
+    return [g, g.charAt(0) + g.slice(1).toLowerCase()];
+  }));
+  groupes.forEach(function (p) {
+    var n = p[0] === 'TOUT' ? constats.length
+      : constats.filter(function (c) { return c.gravite === p[0]; }).length;
+    if (!n && p[0] !== 'TOUT') return;
+    var b = document.createElement('button');
+    b.className = 'puce';
+    b.type = 'button';
+    b.setAttribute('aria-pressed', String(etat.filtre === p[0]));
+    b.appendChild(document.createTextNode(p[1]));
+    var c = document.createElement('span');
+    c.className = 'compte';
+    c.textContent = n;
+    b.appendChild(c);
+    b.onclick = function () { etat.filtre = p[0]; rendre(); };
+    z.appendChild(b);
+  });
+}
+
+function ligneDef(dl, k, v, classe) {
+  dl.appendChild(texte(document.createElement('dt'), k));
+  var dd = texte(document.createElement('dd'), v == null || v === '' ? '—' : String(v));
+  dd.className = (v == null || v === '' ? 'vide ' : '') + (classe || '');
+  dl.appendChild(dd);
+}
+
+function colonne(titre, paires) {
+  var d = document.createElement('div');
+  d.className = 'colonne';
+  d.appendChild(texte(document.createElement('h4'), titre));
+  var dl = document.createElement('dl');
+  paires.forEach(function (p) { ligneDef(dl, p[0], p[1], p[2]); });
+  d.appendChild(dl);
+  return d;
+}
+
+function rendreConstat(c) {
+  var det = document.createElement('details');
+  det.className = 'constat g-' + cle(c.gravite);
+
+  var som = document.createElement('summary');
+  var et = texte(document.createElement('span'), c.gravite);
+  et.className = 'etiquette e-' + cle(c.gravite);
+  som.appendChild(et);
+
+  var mid = document.createElement('span');
+  mid.className = 'entete-constat';
+  var qui = texte(document.createElement('div'), c.client || 'Extraction du PDF');
+  qui.className = 'qui';
+  mid.appendChild(qui);
+  mid.appendChild(texte(document.createElement('div'), c.type)).className = 'quoi2';
+  var loc = [];
+  if (c.lot) loc.push('lot ' + c.lot);
+  if (c.ligneSusi) loc.push('ligne SUSI ' + c.ligneSusi);
+  if (c.pages) loc.push('pages ' + c.pages);
+  if (c.noCommande) loc.push('cde ' + c.noCommande);
+  if (loc.length) mid.appendChild(texte(document.createElement('div'), loc.join('  ·  '))).className = 'loc';
+  som.appendChild(mid);
+
+  var mv = document.createElement('span');
+  mv.className = 'mouvement';
+  if (c.correction != null && c.susiNet != null) {
+    mv.appendChild(texte(document.createElement('span'), eur(c.susiNet))).className = 'de';
+    mv.appendChild(document.createTextNode('  →  '));
+    mv.appendChild(texte(document.createElement('span'), eur(c.correction))).className = 'vers';
+  } else if (c.correction != null) {
+    mv.appendChild(texte(document.createElement('span'), eur(c.correction))).className = 'vers';
+  } else if (c.susiNet != null) {
+    mv.appendChild(texte(document.createElement('span'), eur(c.susiNet))).className = 'plat';
+  }
+  som.appendChild(mv);
+  det.appendChild(som);
+
+  var corps = document.createElement('div');
+  corps.className = 'corps';
+
+  var ex = document.createElement('div');
+  ex.className = 'explique';
+  ex.appendChild(texte(document.createElement('div'), 'Constat')).className = 'titre-mini';
+  ex.appendChild(texte(document.createElement('p'), c.texte));
+  if (c.solution) {
+    ex.appendChild(texte(document.createElement('div'), 'Comment le résoudre')).className = 'titre-mini';
+    ex.appendChild(texte(document.createElement('p'), c.solution));
+  }
+  corps.appendChild(ex);
+
+  var conf = document.createElement('div');
+  conf.className = 'confront';
+  conf.appendChild(colonne('Chèque', [
+    ['En chiffres', c.montantCheque == null ? '' : eur(c.montantCheque),
+      c.montantLettres != null && c.montantCheque != null
+        && !AFM.memeMontant(c.montantCheque, c.montantLettres) ? 'faux' : ''],
+    ['En lettres', c.montantLettres == null ? '' : eur(c.montantLettres), 'pivot'],
+    ['Écrit', c.sommeLettres]
+  ]));
+  conf.appendChild(colonne('Bon de commande', [
+    ['Total', c.totalBDC == null ? '' : eur(c.totalBDC)],
+    ['N° commande', c.noCommande],
+    ['N° client', c.numClient],
+    ['Pages du PDF', c.pages]
+  ]));
+  conf.appendChild(colonne('Saisie SUSI', [
+    ['Lot', c.lot],
+    ['Montant saisi', c.susiNet == null ? '' : eur(c.susiNet),
+      c.correction != null ? 'faux' : ''],
+    ['Montant corrigé', c.correction == null ? '' : eur(c.correction),
+      c.correction != null ? 'juste pivot' : ''],
+    ['Fichier', c.source]
+  ]));
+  corps.appendChild(conf);
+  det.appendChild(corps);
+  return det;
+}
+
+function filtrer() {
+  var q = AFM.sansAccent(etat.recherche).trim();
+  return etat.resultat.constats.filter(function (c) {
+    if (etat.filtre !== 'TOUT' && c.gravite !== etat.filtre) return false;
+    if (!q) return true;
+    return AFM.sansAccent([c.client, c.type, c.lot, c.texte, c.solution, c.noCommande,
+      c.numClient, c.pages, AFM.eur(c.susiNet), AFM.eur(c.correction)].join(' ')).indexOf(q) >= 0;
+  });
+}
+
+function rendre() {
+  if (!etat.resultat) return;
+  rendreFiltres(etat.resultat.constats);
+  var liste = filtrer();
+  var z = vide($('constats'));
+  if (!liste.length) {
+    var r = document.createElement('div');
+    r.className = 'rien';
+    r.textContent = 'Aucun constat ne correspond à ce filtre.';
+    z.appendChild(r);
+    return;
+  }
+  liste.forEach(function (c) { z.appendChild(rendreConstat(c)); });
+}
+
+/* --- Actions ------------------------------------------------------------- */
+
+$('btn-csv').onclick = function () { $('in-csv').click(); };
+$('btn-susi').onclick = function () { $('in-susi').click(); };
+$('in-csv').onchange = function (e) { if (e.target.files[0]) prendreCSV(e.target.files[0]); };
+$('in-susi').onchange = function (e) { if (e.target.files.length) prendreSUSI(e.target.files); };
+
+[['fente-csv', 'csv'], ['fente-susi', 'susi']].forEach(function (p) {
+  var el = $(p[0]);
+  ['dragenter', 'dragover'].forEach(function (ev) {
+    el.addEventListener(ev, function (e) { e.preventDefault(); el.classList.add('survol'); });
+  });
+  ['dragleave', 'drop'].forEach(function (ev) {
+    el.addEventListener(ev, function () { el.classList.remove('survol'); });
+  });
+  el.addEventListener('drop', function (e) {
+    e.preventDefault();
+    var f = e.dataTransfer.files;
+    if (!f || !f.length) return;
+    if (p[1] === 'csv') prendreCSV(f[0]); else prendreSUSI(f);
+  });
+});
+
+$('btn-lancer').onclick = function () {
+  avis('');
+  try {
+    etat.resultat = AFM.controler(etat.csv.extraction, etat.susi);
+    rendreBilan(etat.resultat.bilan);
+    $('bloc-constats').hidden = false;
+    etat.filtre = 'TOUT';
+    rendre();
+    $('bloc-bilan').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  } catch (e) {
+    avis('Le contrôle a échoué : ' + e.message);
+  }
+};
+
+$('btn-vider').onclick = function () {
+  etat = { csv: null, susi: [], resultat: null, filtre: 'TOUT', recherche: '' };
+  ['liste-csv', 'liste-susi', 'tuiles', 'constats', 'filtres'].forEach(function (i) { vide($(i)); });
+  ['fente-csv', 'fente-susi'].forEach(function (i) { $(i).classList.remove('pleine'); });
+  $('in-csv').value = ''; $('in-susi').value = '';
+  $('recherche').value = '';
+  $('bloc-bilan').hidden = true; $('bloc-constats').hidden = true;
+  avis('');
+  majBouton();
+};
+
+$('recherche').oninput = function (e) { etat.recherche = e.target.value; rendre(); };
+
+$('btn-tout').onclick = function () {
+  var d = $('constats').querySelectorAll('details');
+  var ouvrir = Array.prototype.some.call(d, function (x) { return !x.open; });
+  Array.prototype.forEach.call(d, function (x) { x.open = ouvrir; });
+  $('btn-tout').textContent = ouvrir ? 'Tout replier' : 'Tout déplier';
+};
+
+$('btn-export').onclick = function () {
+  if (!etat.resultat) return;
+  var contenu = AFM.exporterCSV(filtrer());
+  var url = URL.createObjectURL(new Blob([contenu], { type: 'text/csv;charset=utf-8' }));
+  var a = document.createElement('a');
+  a.href = url;
+  a.download = 'controle-remise.csv';
+  a.click();
+  setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+};
+</script>

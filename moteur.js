@@ -1,0 +1,1371 @@
+/* moteur.js — Rapprochement bons de commande / chèques / SUSI.
+ *
+ * Logique pure : aucun acces au DOM, aucune dependance externe. Testable sous
+ * Node (voir site/test_moteur.js) et utilisable tel quel dans le navigateur.
+ *
+ * Trois lecteurs de fichiers sont ecrits ici de zero, volontairement :
+ *   - CSV  (la sortie de l'extracteur PDF)
+ *   - XLS  (BIFF8 dans un conteneur OLE : le format des exports SUSI)
+ *   - XLSX (zip + XML, decompresse par DecompressionStream du navigateur)
+ * Aucune bibliotheque tierce n'est chargee : les fichiers ne quittent jamais le
+ * poste de travail, et rien ne peut casser parce qu'un CDN a bouge.
+ */
+(function (racine) {
+  'use strict';
+
+  /* ================================================================
+     1. Texte : decodage et normalisation
+     ================================================================ */
+
+  /** Decode des octets en texte. UTF-8 si valide, sinon Windows-1252.
+   *  Les exports passent souvent d'un encodage a l'autre ; on ne devine pas,
+   *  on essaie le strict d'abord. */
+  function decoder(octets) {
+    var vue = octets instanceof Uint8Array ? octets : new Uint8Array(octets);
+    try {
+      var t = new TextDecoder('utf-8', { fatal: true }).decode(vue);
+      return t.charCodeAt(0) === 0xFEFF ? t.slice(1) : t;
+    } catch (e) {
+      return new TextDecoder('windows-1252').decode(vue);
+    }
+  }
+
+  var ACCENTS = { 'à': 'a', 'â': 'a', 'ä': 'a', 'á': 'a', 'ã': 'a', 'å': 'a',
+    'ç': 'c', 'è': 'e', 'é': 'e', 'ê': 'e', 'ë': 'e', 'î': 'i', 'ï': 'i',
+    'í': 'i', 'ì': 'i', 'ô': 'o', 'ö': 'o', 'ó': 'o', 'õ': 'o', 'ò': 'o',
+    'ù': 'u', 'û': 'u', 'ü': 'u', 'ú': 'u', 'ÿ': 'y', 'ý': 'y', 'ñ': 'n',
+    'œ': 'oe', 'æ': 'ae', 'ß': 'ss' };
+
+  function sansAccent(s) {
+    var out = '', bas = String(s == null ? '' : s).toLowerCase();
+    for (var i = 0; i < bas.length; i++) {
+      var c = bas[i];
+      out += (ACCENTS[c] !== undefined ? ACCENTS[c] : c);
+    }
+    return out;
+  }
+
+  /* ================================================================
+     2. CSV
+     ================================================================ */
+
+  /** Lecteur CSV tolerant : delimiteur devine, guillemets doubles, retours a la
+   *  ligne dans les champs. */
+  function lireCSV(texte) {
+    var delim = devinerDelimiteur(texte);
+    var lignes = [], champ = '', ligne = [], dansGuillemets = false;
+    for (var i = 0; i < texte.length; i++) {
+      var c = texte[i];
+      if (dansGuillemets) {
+        if (c === '"') {
+          if (texte[i + 1] === '"') { champ += '"'; i++; }
+          else dansGuillemets = false;
+        } else champ += c;
+      } else if (c === '"') {
+        dansGuillemets = true;
+      } else if (c === delim) {
+        ligne.push(champ); champ = '';
+      } else if (c === '\n') {
+        ligne.push(champ); lignes.push(ligne); ligne = []; champ = '';
+      } else if (c === '\r') {
+        /* ignore : gere par le \n suivant */
+      } else champ += c;
+    }
+    if (champ !== '' || ligne.length) { ligne.push(champ); lignes.push(ligne); }
+    if (!lignes.length) return { entetes: [], lignes: [] };
+
+    var entetes = lignes[0].map(function (h) { return String(h).trim(); });
+    var out = [];
+    for (var j = 1; j < lignes.length; j++) {
+      var l = lignes[j];
+      if (l.length === 1 && String(l[0]).trim() === '') continue;
+      var o = {};
+      for (var k = 0; k < entetes.length; k++) o[entetes[k]] = (l[k] === undefined ? '' : String(l[k]).trim());
+      out.push(o);
+    }
+    return { entetes: entetes, lignes: out };
+  }
+
+  function devinerDelimiteur(texte) {
+    var tete = texte.slice(0, 5000), meilleur = ';', score = -1;
+    [';', ',', '\t', '|'].forEach(function (d) {
+      var n = tete.split(d).length;
+      if (n > score) { score = n; meilleur = d; }
+    });
+    return meilleur;
+  }
+
+  /* ================================================================
+     3. XLS — conteneur OLE puis enregistrements BIFF8
+     ================================================================ */
+
+  var FIN_DE_CHAINE = 0xFFFFFFFE;
+
+  function lireXLS(octets) {
+    var o = octets instanceof Uint8Array ? octets : new Uint8Array(octets);
+    var dv = new DataView(o.buffer, o.byteOffset, o.byteLength);
+    var sig = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
+    for (var s = 0; s < 8; s++) {
+      if (o[s] !== sig[s]) throw new Error("Ce n'est pas un fichier .xls (en-tete OLE absent).");
+    }
+    var tailleSecteur = 1 << dv.getUint16(30, true);
+    var tailleMini = 1 << dv.getUint16(32, true);
+    var nbFAT = dv.getUint32(44, true);
+    var premierRep = dv.getUint32(48, true);
+    var seuilMini = dv.getUint32(56, true);
+    var premierMiniFAT = dv.getUint32(60, true);
+    var premierDIFAT = dv.getUint32(68, true);
+    var nbDIFAT = dv.getUint32(72, true);
+
+    function debut(n) { return 512 + n * tailleSecteur; }
+
+    /* --- DIFAT : la liste des secteurs qui contiennent la FAT --- */
+    var secteursFAT = [];
+    for (var i = 0; i < 109 && secteursFAT.length < nbFAT; i++) {
+      var v = dv.getUint32(76 + i * 4, true);
+      if (v !== 0xFFFFFFFF) secteursFAT.push(v);
+    }
+    var suivantDIFAT = premierDIFAT, gardeFou = 0;
+    while (suivantDIFAT !== FIN_DE_CHAINE && suivantDIFAT !== 0xFFFFFFFF
+           && secteursFAT.length < nbFAT && gardeFou++ < 1e5) {
+      var base = debut(suivantDIFAT), parSecteur = (tailleSecteur / 4) - 1;
+      for (var d = 0; d < parSecteur; d++) {
+        var f = dv.getUint32(base + d * 4, true);
+        if (f !== 0xFFFFFFFF) secteursFAT.push(f);
+      }
+      suivantDIFAT = dv.getUint32(base + parSecteur * 4, true);
+    }
+
+    /* --- FAT --- */
+    var fat = new Uint32Array(secteursFAT.length * (tailleSecteur / 4));
+    var pos = 0;
+    secteursFAT.forEach(function (sec) {
+      var b = debut(sec);
+      for (var k = 0; k < tailleSecteur / 4; k++) fat[pos++] = dv.getUint32(b + k * 4, true);
+    });
+
+    function chaine(premier) {
+      var out = [], n = premier, g = 0;
+      while (n !== FIN_DE_CHAINE && n !== 0xFFFFFFFF && n < fat.length && g++ < 1e6) {
+        out.push(n); n = fat[n];
+      }
+      return out;
+    }
+
+    function octetsChaine(premier, taille) {
+      var secs = chaine(premier), buf = new Uint8Array(secs.length * tailleSecteur), p = 0;
+      secs.forEach(function (sec) {
+        buf.set(o.subarray(debut(sec), debut(sec) + tailleSecteur), p); p += tailleSecteur;
+      });
+      return taille != null ? buf.subarray(0, taille) : buf;
+    }
+
+    /* --- Repertoire --- */
+    var rep = octetsChaine(premierRep);
+    var repDv = new DataView(rep.buffer, rep.byteOffset, rep.byteLength);
+    var entrees = [];
+    for (var e = 0; e + 128 <= rep.length; e++) {
+      var b0 = e * 128;
+      if (b0 + 128 > rep.length) break;
+      var lgNom = repDv.getUint16(b0 + 64, true);
+      var nom = '';
+      for (var n2 = 0; n2 + 1 < lgNom; n2 += 2) {
+        var cu = repDv.getUint16(b0 + n2, true);
+        if (cu) nom += String.fromCharCode(cu);
+      }
+      entrees.push({
+        nom: nom, type: rep[b0 + 66],
+        premier: repDv.getUint32(b0 + 116, true),
+        taille: repDv.getUint32(b0 + 120, true)
+      });
+      if ((e + 1) * 128 >= rep.length) break;
+    }
+
+    /* --- Mini-flux --- */
+    var racineEntree = entrees.filter(function (x) { return x.type === 5; })[0];
+    var miniFAT = null, miniFlux = null;
+    function preparerMini() {
+      if (miniFAT) return;
+      var mf = octetsChaine(premierMiniFAT);
+      var mfDv = new DataView(mf.buffer, mf.byteOffset, mf.byteLength);
+      miniFAT = new Uint32Array(mf.length / 4);
+      for (var k = 0; k < miniFAT.length; k++) miniFAT[k] = mfDv.getUint32(k * 4, true);
+      miniFlux = octetsChaine(racineEntree.premier, racineEntree.taille);
+    }
+
+    function fluxDe(entree) {
+      if (entree.taille >= seuilMini || entree === racineEntree) {
+        return octetsChaine(entree.premier, entree.taille);
+      }
+      preparerMini();
+      var buf = new Uint8Array(entree.taille), p = 0, n = entree.premier, g = 0;
+      while (n !== FIN_DE_CHAINE && n !== 0xFFFFFFFF && p < entree.taille && g++ < 1e6) {
+        var deb = n * tailleMini;
+        var bout = Math.min(tailleMini, entree.taille - p);
+        buf.set(miniFlux.subarray(deb, deb + bout), p);
+        p += bout; n = miniFAT[n];
+      }
+      return buf;
+    }
+
+    var classeur = entrees.filter(function (x) {
+      return x.type === 2 && (x.nom === 'Workbook' || x.nom === 'Book');
+    })[0];
+    if (!classeur) throw new Error("Flux 'Workbook' introuvable dans le fichier .xls.");
+    return feuillesBIFF(fluxDe(classeur));
+  }
+
+  /* --- BIFF8 --- */
+  function feuillesBIFF(flux) {
+    var dv = new DataView(flux.buffer, flux.byteOffset, flux.byteLength);
+    var enr = [], p = 0;
+    while (p + 4 <= flux.length) {
+      var type = dv.getUint16(p, true), lg = dv.getUint16(p + 2, true);
+      if (p + 4 + lg > flux.length) break;
+      enr.push({ type: type, deb: p + 4, lg: lg });
+      p += 4 + lg;
+    }
+
+    /* Table des chaines partagees (SST), avec ses CONTINUE. */
+    var sst = [];
+    for (var i = 0; i < enr.length; i++) {
+      if (enr[i].type !== 0x00FC) continue;
+      var blocs = [enr[i]];
+      for (var j = i + 1; j < enr.length && enr[j].type === 0x003C; j++) blocs.push(enr[j]);
+      sst = lireSST(dv, blocs);
+      break;
+    }
+
+    /* Feuilles declarees (BOUNDSHEET) : nom + position de leur sous-flux. */
+    var feuilles = [];
+    enr.forEach(function (r) {
+      if (r.type !== 0x0085) return;
+      var posBOF = dv.getUint32(r.deb, true);
+      var lgNom = flux[r.deb + 6], grbit = flux[r.deb + 7], nom = '';
+      if (grbit & 0x01) {
+        for (var k = 0; k < lgNom; k++) nom += String.fromCharCode(dv.getUint16(r.deb + 8 + k * 2, true));
+      } else {
+        for (var k2 = 0; k2 < lgNom; k2++) nom += String.fromCharCode(flux[r.deb + 8 + k2]);
+      }
+      feuilles.push({ nom: nom, posBOF: posBOF, grille: [] });
+    });
+    if (!feuilles.length) feuilles.push({ nom: 'Feuille1', posBOF: -1, grille: [] });
+
+    /* Cellules : on affecte chaque enregistrement au sous-flux ouvert. */
+    var courante = null, indexFeuille = -1;
+    var parPos = {};
+    feuilles.forEach(function (f, idx) { parPos[f.posBOF] = idx; });
+
+    function poser(f, ligne, col, valeur) {
+      if (!f) return;
+      while (f.grille.length <= ligne) f.grille.push([]);
+      var r = f.grille[ligne];
+      while (r.length <= col) r.push('');
+      r[col] = valeur;
+    }
+
+    var attenteChaine = null;
+    for (var q = 0; q < enr.length; q++) {
+      var r2 = enr[q], deb = r2.deb;
+      if (r2.type === 0x0809) {                       // BOF
+        var idx = parPos[deb - 4];
+        if (idx !== undefined) { indexFeuille = idx; courante = feuilles[idx]; }
+        else if (indexFeuille < 0) courante = null;
+        continue;
+      }
+      if (!courante) continue;
+      switch (r2.type) {
+        case 0x00FD: {                                // LABELSST
+          var is = dv.getUint32(deb + 6, true);
+          poser(courante, dv.getUint16(deb, true), dv.getUint16(deb + 2, true),
+                sst[is] === undefined ? '' : sst[is]);
+          break;
+        }
+        case 0x0204: case 0x00D6: {                   // LABEL / RSTRING
+          var t = chaineUnicode(dv, flux, deb + 6, true).texte;
+          poser(courante, dv.getUint16(deb, true), dv.getUint16(deb + 2, true), t);
+          break;
+        }
+        case 0x0203:                                  // NUMBER
+          poser(courante, dv.getUint16(deb, true), dv.getUint16(deb + 2, true),
+                dv.getFloat64(deb + 6, true));
+          break;
+        case 0x027E:                                  // RK
+          poser(courante, dv.getUint16(deb, true), dv.getUint16(deb + 2, true),
+                decoderRK(dv.getUint32(deb + 6, true)));
+          break;
+        case 0x00BD: {                                // MULRK
+          var li = dv.getUint16(deb, true), c1 = dv.getUint16(deb + 2, true);
+          var n = (r2.lg - 6) / 6;
+          for (var m = 0; m < n; m++) {
+            poser(courante, li, c1 + m, decoderRK(dv.getUint32(deb + 4 + m * 6 + 2, true)));
+          }
+          break;
+        }
+        case 0x0006: {                                // FORMULA
+          var li2 = dv.getUint16(deb, true), co2 = dv.getUint16(deb + 2, true);
+          if (dv.getUint16(deb + 12, true) === 0xFFFF && flux[deb + 6] === 0x00) {
+            attenteChaine = { ligne: li2, col: co2, feuille: courante };
+          } else if (dv.getUint16(deb + 12, true) === 0xFFFF) {
+            /* booleen, erreur ou vide : sans interet ici */
+          } else {
+            poser(courante, li2, co2, dv.getFloat64(deb + 6, true));
+          }
+          break;
+        }
+        case 0x0207:                                  // STRING (resultat texte)
+          if (attenteChaine) {
+            poser(attenteChaine.feuille, attenteChaine.ligne, attenteChaine.col,
+                  chaineUnicode(dv, flux, deb, true).texte);
+            attenteChaine = null;
+          }
+          break;
+        case 0x000A:                                  // EOF
+          courante = null;
+          break;
+      }
+    }
+    return feuilles;
+  }
+
+  function decoderRK(rk) {
+    var val;
+    if (rk & 0x02) {
+      val = (rk | 0) >> 2;
+    } else {
+      var dv = new DataView(new ArrayBuffer(8));
+      dv.setUint32(0, rk & 0xFFFFFFFC, false);
+      val = dv.getFloat64(0, false);
+    }
+    return (rk & 0x01) ? val / 100 : val;
+  }
+
+  /** Chaine BIFF8 : longueur (1 ou 2 octets) + drapeaux + caracteres. */
+  function chaineUnicode(dv, flux, deb, longueurSur2) {
+    var cch = longueurSur2 ? dv.getUint16(deb, true) : flux[deb];
+    var p = deb + (longueurSur2 ? 2 : 1);
+    var grbit = flux[p++];
+    var large = (grbit & 0x01) !== 0;
+    var riche = (grbit & 0x08) !== 0, extra = (grbit & 0x04) !== 0;
+    var cRun = 0, cbExt = 0;
+    if (riche) { cRun = dv.getUint16(p, true); p += 2; }
+    if (extra) { cbExt = dv.getUint32(p, true); p += 4; }
+    var t = '';
+    for (var i = 0; i < cch; i++) {
+      if (large) { t += String.fromCharCode(dv.getUint16(p, true)); p += 2; }
+      else { t += String.fromCharCode(flux[p]); p += 1; }
+    }
+    p += cRun * 4 + cbExt;
+    return { texte: t, fin: p };
+  }
+
+  /** SST : les chaines peuvent etre coupees par un CONTINUE, qui reintroduit un
+   *  octet de drapeaux pour la suite. C'est le seul endroit vraiment retors du
+   *  format ; le reste en decoule. */
+  function lireSST(dv, blocs) {
+    var zones = blocs.map(function (b, i) {
+      return { deb: b.deb + (i === 0 ? 8 : 0), fin: b.deb + b.lg };
+    });
+    var bloc = 0, p = zones[0].deb;
+
+    function fin() { return p >= zones[bloc].fin; }
+    function suivant() {
+      if (bloc + 1 >= zones.length) return false;
+      bloc++; p = zones[bloc].deb; return true;
+    }
+    function octet() {
+      if (fin() && !suivant()) return 0;
+      return dv.getUint8(p++);
+    }
+    function u16() { var a = octet(), b = octet(); return a | (b << 8); }
+    function u32() { return (u16() | (u16() << 16)) >>> 0; }
+
+    var total = blocs.length ? dv.getUint32(blocs[0].deb + 4, true) : 0;
+    var out = [];
+    for (var i = 0; i < total; i++) {
+      if (fin() && !suivant()) break;
+      var cch = u16(), grbit = octet();
+      var large = (grbit & 0x01) !== 0;
+      var riche = (grbit & 0x08) !== 0, extra = (grbit & 0x04) !== 0;
+      var cRun = riche ? u16() : 0;
+      var cbExt = extra ? u32() : 0;
+      var t = '';
+      for (var c = 0; c < cch; c++) {
+        if (fin()) {
+          if (!suivant()) break;
+          large = (dv.getUint8(p++) & 0x01) !== 0;   // drapeaux repetes
+        }
+        if (large) { t += String.fromCharCode(dv.getUint16(p, true)); p += 2; }
+        else { t += String.fromCharCode(dv.getUint8(p)); p += 1; }
+      }
+      for (var sk = 0; sk < cRun * 4 + cbExt; sk++) octet();
+      out.push(t);
+    }
+    return out;
+  }
+
+  /* ================================================================
+     4. XLSX — zip + XML (decompression native du navigateur)
+     ================================================================ */
+
+  function inflater(octets) {
+    if (typeof DecompressionStream === 'undefined') {
+      return Promise.reject(new Error('Ce navigateur ne sait pas ouvrir les .xlsx. Enregistrez le fichier en .xls ou en .csv.'));
+    }
+    var flux = new Blob([octets]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+    return new Response(flux).arrayBuffer().then(function (b) { return new Uint8Array(b); });
+  }
+
+  function entreesZip(octets) {
+    var dv = new DataView(octets.buffer, octets.byteOffset, octets.byteLength);
+    var fin = -1;
+    for (var i = octets.length - 22; i >= 0 && i > octets.length - 66000; i--) {
+      if (dv.getUint32(i, true) === 0x06054B50) { fin = i; break; }
+    }
+    if (fin < 0) throw new Error("Ce n'est pas un fichier .xlsx (archive illisible).");
+    var nb = dv.getUint16(fin + 10, true), debCD = dv.getUint32(fin + 16, true);
+    var p = debCD, out = [];
+    for (var k = 0; k < nb; k++) {
+      if (dv.getUint32(p, true) !== 0x02014B50) break;
+      var methode = dv.getUint16(p + 10, true);
+      var tailleC = dv.getUint32(p + 20, true);
+      var lgNom = dv.getUint16(p + 28, true);
+      var lgExtra = dv.getUint16(p + 30, true);
+      var lgComm = dv.getUint16(p + 32, true);
+      var debLocal = dv.getUint32(p + 42, true);
+      var nom = '';
+      for (var n = 0; n < lgNom; n++) nom += String.fromCharCode(octets[p + 46 + n]);
+      out.push({ nom: nom, methode: methode, tailleC: tailleC, debLocal: debLocal });
+      p += 46 + lgNom + lgExtra + lgComm;
+    }
+    return out.map(function (e) {
+      var lgNomL = dv.getUint16(e.debLocal + 26, true);
+      var lgExtraL = dv.getUint16(e.debLocal + 28, true);
+      var deb = e.debLocal + 30 + lgNomL + lgExtraL;
+      e.donnees = octets.subarray(deb, deb + e.tailleC);
+      return e;
+    });
+  }
+
+  function lireXLSX(octets) {
+    var o = octets instanceof Uint8Array ? octets : new Uint8Array(octets);
+    var entrees = entreesZip(o), parNom = {};
+    entrees.forEach(function (e) { parNom[e.nom] = e; });
+
+    function contenu(nom) {
+      var e = parNom[nom];
+      if (!e) return Promise.resolve('');
+      if (e.methode === 0) return Promise.resolve(decoder(e.donnees));
+      return inflater(e.donnees).then(decoder);
+    }
+
+    var feuilles = Object.keys(parNom).filter(function (n) {
+      return /^xl\/worksheets\/sheet\d+\.xml$/.test(n);
+    }).sort();
+    if (!feuilles.length) throw new Error('Aucune feuille trouvee dans le .xlsx.');
+
+    return contenu('xl/sharedStrings.xml').then(function (ss) {
+      var partagees = [];
+      (ss.match(/<si>[\s\S]*?<\/si>/g) || []).forEach(function (si) {
+        var t = (si.match(/<t[^>]*>([\s\S]*?)<\/t>/g) || [])
+          .map(function (x) { return decodeXML(x.replace(/<[^>]+>/g, '')); }).join('');
+        partagees.push(t);
+      });
+      return Promise.all(feuilles.map(contenu)).then(function (xmls) {
+        return xmls.map(function (xml, i) {
+          return { nom: 'Feuille' + (i + 1), grille: grilleDepuisXML(xml, partagees) };
+        });
+      });
+    });
+  }
+
+  function decodeXML(s) {
+    return String(s).replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"')
+      .replace(/&apos;/g, "'").replace(/&#(\d+);/g, function (_, d) {
+        return String.fromCharCode(+d);
+      }).replace(/&amp;/g, '&');
+  }
+
+  function grilleDepuisXML(xml, partagees) {
+    var grille = [];
+    (xml.match(/<c [^>]*\/>|<c [^>]*>[\s\S]*?<\/c>/g) || []).forEach(function (c) {
+      var ref = (c.match(/ r="([A-Z]+\d+)"/) || [])[1];
+      if (!ref) return;
+      var m = ref.match(/^([A-Z]+)(\d+)$/);
+      var col = 0;
+      for (var i = 0; i < m[1].length; i++) col = col * 26 + (m[1].charCodeAt(i) - 64);
+      col -= 1;
+      var ligne = +m[2] - 1;
+      var type = (c.match(/ t="([^"]+)"/) || [])[1] || 'n';
+      var brut = (c.match(/<v[^>]*>([\s\S]*?)<\/v>/) || [])[1];
+      var valeur = '';
+      if (type === 's') valeur = partagees[+brut] === undefined ? '' : partagees[+brut];
+      else if (type === 'inlineStr') {
+        valeur = decodeXML(((c.match(/<t[^>]*>([\s\S]*?)<\/t>/) || [])[1]) || '');
+      } else if (brut !== undefined) {
+        valeur = type === 'str' ? decodeXML(brut) : (isFinite(+brut) ? +brut : brut);
+      }
+      while (grille.length <= ligne) grille.push([]);
+      var r = grille[ligne];
+      while (r.length <= col) r.push('');
+      r[col] = valeur;
+    });
+    return grille;
+  }
+
+  /* ================================================================
+     5. Montants
+     ================================================================ */
+
+  /** Lit un montant ecrit en chiffres, quel que soit l'usage du point et de la
+   *  virgule : « 2,457.96 », « 31,83 € », « 33,87€ », « 59,77 ». */
+  function montant(v) {
+    if (v == null || v === '') return null;
+    if (typeof v === 'number') return isFinite(v) ? v : null;
+    var s = String(v).replace(/[\s  ]/g, '').replace(/(EUR|€|â‚¬)/gi, '');
+    s = s.replace(/[^0-9.,\-]/g, '');
+    if (!s || !/\d/.test(s)) return null;
+    var dernierPoint = s.lastIndexOf('.'), derniereVirgule = s.lastIndexOf(',');
+    if (dernierPoint >= 0 && derniereVirgule >= 0) {
+      if (derniereVirgule > dernierPoint) s = s.replace(/\./g, '').replace(',', '.');
+      else s = s.replace(/,/g, '');
+    } else if (derniereVirgule >= 0) {
+      var apres = s.length - derniereVirgule - 1;
+      s = (apres === 3 && s.indexOf(',') !== derniereVirgule) || apres === 3
+        ? s.replace(/,/g, '') : s.replace(',', '.');
+    }
+    var n = parseFloat(s);
+    return isFinite(n) ? n : null;
+  }
+
+  function eur(n) {
+    return n == null ? '' : (Math.round(n * 100) / 100).toFixed(2);
+  }
+  function memeMontant(a, b) {
+    return a != null && b != null && Math.abs(a - b) < 0.005;
+  }
+
+  /* --- Montant ecrit en lettres --- */
+  var CHIFFRES_MOTS = {
+    zero: 0, un: 1, une: 1, deux: 2, trois: 3, quatre: 4, cinq: 5, six: 6,
+    sept: 7, huit: 8, neuf: 9, dix: 10, onze: 11, douze: 12, treize: 13,
+    quatorze: 14, quinze: 15, seize: 16, vingt: 20, trente: 30, quarante: 40,
+    cinquante: 50, soixante: 60, septante: 70, octante: 80, huitante: 80,
+    nonante: 90, cent: 100, mille: 1000, million: 1000000, milliard: 1000000000
+  };
+  var MOTS_EURO = ['euro', 'euros', 'eur', 'e', 'eu', 'furs', 'eros', 'euo'];
+  var MOTS_CENT = ['centime', 'centimes', 'cts', 'ct', 'cent', 'cents', 'c',
+    'contimes', 'centime', 'ccntimes', 'cent'];
+
+  function distance(a, b) {
+    if (a === b) return 0;
+    if (Math.abs(a.length - b.length) > 2) return 9;
+    var prec = [], cour = [];
+    for (var j = 0; j <= b.length; j++) prec[j] = j;
+    for (var i = 1; i <= a.length; i++) {
+      cour = [i];
+      for (var k = 1; k <= b.length; k++) {
+        cour[k] = Math.min(prec[k] + 1, cour[k - 1] + 1,
+                           prec[k - 1] + (a[i - 1] === b[k - 1] ? 0 : 1));
+      }
+      prec = cour;
+    }
+    return prec[b.length];
+  }
+
+  /** Associe un mot a une valeur, en tolerant les fautes de plume des clients :
+   *  « quatres », « huits », « cing », « quarantes ». */
+  function valeurMot(mot) {
+    if (CHIFFRES_MOTS[mot] !== undefined) return CHIFFRES_MOTS[mot];
+    var sing = mot.replace(/s$/, '');
+    if (CHIFFRES_MOTS[sing] !== undefined) return CHIFFRES_MOTS[sing];
+    var cles = Object.keys(CHIFFRES_MOTS), meilleur = null, best = 3;
+    for (var i = 0; i < cles.length; i++) {
+      var d = distance(sing, cles[i]);
+      var tolere = cles[i].length >= 6 ? 2 : 1;
+      if (d <= tolere && d < best) { best = d; meilleur = cles[i]; }
+    }
+    return meilleur ? CHIFFRES_MOTS[meilleur] : null;
+  }
+
+  function estMot(mot, liste) {
+    if (liste.indexOf(mot) >= 0) return true;
+    for (var i = 0; i < liste.length; i++) {
+      if (liste[i].length >= 4 && distance(mot, liste[i]) <= 1) return true;
+    }
+    return false;
+  }
+
+  function composer(mots) {
+    var total = 0, courant = 0, dernier = null, connus = 0, inconnus = [];
+    mots.forEach(function (m) {
+      if (!m || m === 'et' || m === 'e') return;
+      var v = valeurMot(m);
+      if (v === null) { inconnus.push(m); return; }
+      connus++;
+      if (v === 100) { courant = (courant || 1) * 100; dernier = 100; }
+      else if (v >= 1000) { total += (courant || 1) * v; courant = 0; dernier = v; }
+      else if (v === 20 && dernier === 4) { courant = courant - 4 + 80; dernier = 80; }
+      else { courant += v; dernier = v; }
+    });
+    return { valeur: total + courant, connus: connus, inconnus: inconnus };
+  }
+
+  /** Lit « cinquante neuf euros et soixante dix sept » -> 59.77 */
+  function montantEnLettres(texte) {
+    if (!texte) return { ok: false, raison: 'aucune somme en lettres extraite' };
+    var net = sansAccent(texte).replace(/[^a-z0-9\s\-\/]/g, ' ')
+      .replace(/-/g, ' ').replace(/\//g, ' ').replace(/\s+/g, ' ').trim();
+    if (!net) return { ok: false, raison: 'somme en lettres illisible' };
+    var mots = net.split(' ');
+
+    /* On coupe sur le mot « euro », en le cherchant a l'envers pour ne pas
+       tomber sur un « euro » qui appartiendrait au libelle de la banque. */
+    var coupe = -1;
+    for (var i = mots.length - 1; i >= 0; i--) {
+      if (estMot(mots[i], MOTS_EURO) && valeurMot(mots[i]) === null) { coupe = i; break; }
+    }
+    var gauche = coupe >= 0 ? mots.slice(0, coupe) : mots;
+    var droite = coupe >= 0 ? mots.slice(coupe + 1) : [];
+
+    var entier = composer(gauche);
+    if (!entier.connus) return { ok: false, raison: 'partie en euros illisible', inconnus: entier.inconnus };
+
+    /* Centimes : soit en chiffres (« 88c », « 82 cts »), soit en lettres. */
+    var cent = 0, centLu = false, incoCent = [];
+    var chiffres = droite.join(' ').match(/\d{1,2}/);
+    if (chiffres) { cent = +chiffres[0]; centLu = true; }
+    else {
+      var motsCent = droite.filter(function (m) { return !estMot(m, MOTS_CENT); });
+      var c = composer(motsCent);
+      if (c.connus) { cent = c.valeur; centLu = true; incoCent = c.inconnus; }
+    }
+    if (cent > 99) { cent = cent % 100; }
+
+    var inconnus = entier.inconnus.concat(incoCent).filter(function (m) {
+      return !estMot(m, MOTS_EURO) && !estMot(m, MOTS_CENT);
+    });
+    return {
+      ok: true,
+      valeur: entier.valeur + cent / 100,
+      centimesLus: centLu,
+      inconnus: inconnus,
+      confiance: inconnus.length === 0 ? (centLu ? 'haute' : 'moyenne') : 'basse'
+    };
+  }
+
+  /* ================================================================
+     6. Noms de clients
+     ================================================================ */
+
+  var CIVILITES = ['m', 'mr', 'mme', 'mle', 'mlle', 'monsieur', 'madame',
+    'mademoiselle', 'messieurs', 'mesdames', 'me', 'mrs', 'ms', 'dr', 'et',
+    'ou', 'a', 'l', 'the'];
+  /* Le beneficiaire du cheque est Atlas : ce n'est jamais le nom du client. */
+  var FAMILLE_ATLAS = /^(d?atlas|athas|atals|atlaas|diatlas|atlass)$/;
+  var BENEFICIAIRE = ['formen', 'for', 'men', 'man', 'yen', 'hen', 'iii', 'ii',
+    'ill', 'lll', 'll', 'il', '111', '11', 'w', 'kaa', 'hi', 'crews', 'wald'];
+
+  function motsNom(s) {
+    if (!s) return [];
+    return sansAccent(s).replace(/[^a-z0-9\s\-']/g, ' ').replace(/[-']/g, ' ')
+      .split(/\s+/).filter(function (m) {
+        return m && m.length > 1 && CIVILITES.indexOf(m) < 0;
+      });
+  }
+
+  /** Le cheque est libelle a l'ordre d'Atlas : ce nom-la n'est jamais celui du
+   *  client. Un seul mot de la famille « Atlas » suffit a trancher, car l'OCR le
+   *  deforme sans cesse (« Athas », « D'ATLAS », « Atlas for Men Ill »). */
+  function estBeneficiaire(s) {
+    var mots = motsNom(s);
+    if (!mots.length) return true;
+    if (mots.some(function (m) { return FAMILLE_ATLAS.test(m); })) return true;
+    return mots.every(function (m) { return BENEFICIAIRE.indexOf(m) >= 0; });
+  }
+
+  function ensembleNom(s) {
+    var o = {};
+    motsNom(s).forEach(function (m) { o[m] = true; });
+    return o;
+  }
+  function communs(a, b) {
+    return Object.keys(a).filter(function (m) { return b[m]; });
+  }
+
+  /* ================================================================
+     7. Lecture d'un export SUSI
+     ================================================================ */
+
+  var COLONNES_SUSI = {
+    pays: ['pays'], date: ['date'], lot: ['lot'], operatrice: ['operatrice'],
+    idClient: ['n client crm id', 'n client', 'crm id', 'no client'],
+    nom: ['nom client', 'client'],
+    paiement: ['montant paiement'], annulation: ['montant annulation'],
+    net: ['montant net'], devise: ['devise'],
+    mode: ['mode reglement', 'mode paiement'], id: ['id']
+  };
+
+  function cleColonne(t) {
+    return sansAccent(t).replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+  }
+
+  function lireSUSI(feuilles, nomFichier) {
+    var grille = (feuilles[0] || {}).grille || [];
+    var ligneEntete = -1, index = {};
+    for (var r = 0; r < grille.length && ligneEntete < 0; r++) {
+      var cles = (grille[r] || []).map(cleColonne);
+      if (cles.indexOf('nom client') < 0) continue;
+      var trouve = {};
+      Object.keys(COLONNES_SUSI).forEach(function (champ) {
+        COLONNES_SUSI[champ].forEach(function (libelle) {
+          var c = cles.indexOf(libelle);
+          if (c >= 0 && trouve[champ] === undefined) trouve[champ] = c;
+        });
+      });
+      if (trouve.nom !== undefined && trouve.paiement !== undefined) {
+        ligneEntete = r; index = trouve;
+      }
+    }
+    if (ligneEntete < 0) {
+      throw new Error('Aucune ligne de detail client trouvee. Un export SUSI doit contenir les colonnes « Nom client » et « Montant paiement ».');
+    }
+
+    /* En-tete du lot, plus haut dans la feuille : Lot, Nb paiement, Montant lot. */
+    var enteteLot = {};
+    for (var h = 0; h < ligneEntete; h++) {
+      var cl = (grille[h] || []).map(cleColonne);
+      var iLot = cl.indexOf('lot'), iNb = cl.indexOf('nb paiement'), iMt = cl.indexOf('montant lot');
+      if (iLot >= 0 && iMt >= 0 && grille[h + 1]) {
+        enteteLot = {
+          lot: String((grille[h + 1][iLot] == null ? '' : grille[h + 1][iLot])).trim(),
+          nbPaiement: montant(grille[h + 1][iNb]),
+          montantLot: montant(grille[h + 1][iMt])
+        };
+        break;
+      }
+    }
+
+    var lignes = [];
+    for (var d = ligneEntete + 1; d < grille.length; d++) {
+      var l = grille[d] || [];
+      var nom = String((l[index.nom] == null ? '' : l[index.nom])).trim();
+      if (!nom) continue;
+      if (/^total/i.test(nom)) continue;
+      var net = montant(l[index.net]);
+      var paiement = montant(l[index.paiement]);
+      lignes.push({
+        source: nomFichier || '',
+        ligneFeuille: d + 1,
+        lot: String((l[index.lot] == null ? '' : l[index.lot])).trim(),
+        date: String((l[index.date] == null ? '' : l[index.date])).trim(),
+        idClient: normaliserId(l[index.idClient]),
+        nom: nom,
+        paiement: paiement,
+        annulation: montant(l[index.annulation]),
+        net: net == null ? paiement : net,
+        mode: String((l[index.mode] == null ? '' : l[index.mode])).trim(),
+        id: normaliserId(l[index.id]),
+        motsNom: ensembleNom(nom)
+      });
+    }
+    return { fichier: nomFichier || '', enteteLot: enteteLot, lignes: lignes };
+  }
+
+  /** Les identifiants SUSI arrivent en flottant (« 14157479.0 ») et les bons de
+   *  commande avec des zeros devant (« 0014154749 ») : on compare les chiffres. */
+  function normaliserId(v) {
+    if (v == null || v === '') return '';
+    var s = String(v).trim().replace(/\.0+$/, '');
+    s = s.replace(/[^0-9]/g, '').replace(/^0+/, '');
+    return s;
+  }
+
+  /* ================================================================
+     8. Lecture de l'extraction PDF (sortie de l'extracteur)
+     ================================================================ */
+
+  function champ(l, noms) {
+    for (var i = 0; i < noms.length; i++) {
+      if (l[noms[i]] !== undefined && String(l[noms[i]]).trim() !== '') return String(l[noms[i]]).trim();
+    }
+    return '';
+  }
+
+  function lireExtraction(csv) {
+    var pages = [];
+    csv.lignes.forEach(function (l, i) {
+      var noPage = montant(champ(l, ['page_number', 'page'])) || (i + 1);
+      var erreur = champ(l, ['error']);
+      var typeBrut = sansAccent(champ(l, ['type']));
+      var sommeLettres = champ(l, ['somme_en_toutes_lettres']);
+      var noCheque = champ(l, ['check_number']);
+      var mtCheque = montant(champ(l, ['amount']));
+      var noCommande = champ(l, ['order_number']);
+      var produits = champ(l, ['products']);
+      var noClient = champ(l, ['num_client']);
+      var total = montant(champ(l, ['total_price']));
+
+      /* Un bon de commande porte parfois lui aussi son total en lettres : ce
+         n'est donc pas un indice de cheque. Les indices decisifs sont d'un cote
+         le numero de client et les articles, de l'autre le numero de cheque et
+         les coordonnees bancaires. */
+      var indicesBDC = !!(noClient || noCommande || produits
+        || champ(l, ['code_avantage']) || champ(l, ['montant_articles'])
+        || champ(l, ['frais_envoi']));
+      var indicesCheque = !!(noCheque || champ(l, ['account_number'])
+        || champ(l, ['branch_code']) || champ(l, ['bank_name']));
+      var estBDC, estCheque;
+      if (indicesBDC) { estBDC = true; estCheque = false; }
+      else if (indicesCheque || sommeLettres) { estCheque = true; estBDC = false; }
+      else {
+        estCheque = /cheque|check/.test(typeBrut);
+        estBDC = /commande|order|purchase/.test(typeBrut);
+      }
+
+      pages.push({
+        page: noPage,
+        erreur: erreur,
+        vide: !erreur && !estCheque && !estBDC,
+        nature: erreur ? 'erreur' : (estCheque ? 'cheque' : (estBDC ? 'bdc' : 'inconnu')),
+        nomClient: champ(l, ['nom_client']),
+        beneficiaire: champ(l, ['beneficiary_name']),
+        adresse: champ(l, ['address', 'shipping_address']),
+        adresseBeneficiaire: champ(l, ['beneficiary_address']),
+        numClient: normaliserId(noClient),
+        codeAvantage: champ(l, ['code_avantage']),
+        noCommande: noCommande,
+        montant: mtCheque,
+        total: total,
+        montantArticles: montant(champ(l, ['montant_articles'])),
+        sommeLettresBDC: estBDC ? sommeLettres : '',
+        fraisEnvoi: montant(champ(l, ['frais_envoi'])),
+        sommeLettres: sommeLettres,
+        banque: champ(l, ['bank_name']),
+        noCheque: noCheque,
+        compte: champ(l, ['account_number']),
+        date: champ(l, ['date']),
+        modePaiement: champ(l, ['payment_method'])
+      });
+    });
+    pages.sort(function (a, b) { return a.page - b.page; });
+
+    /* Nom du client porte par un cheque : ni le beneficiaire (Atlas), ni vide. */
+    pages.forEach(function (p) {
+      if (p.nature !== 'cheque') { p.nomRetenu = p.nomClient; return; }
+      var candidats = [p.nomClient, p.beneficiaire].filter(function (n) {
+        return n && !estBeneficiaire(n);
+      });
+      p.nomRetenu = candidats[0] || '';
+      p.adresseRetenue = p.adresse && !estBeneficiaire(p.nomClient)
+        ? p.adresse : (p.adresseBeneficiaire || p.adresse);
+    });
+
+    /* Appariement chèque -> bon de commande : le PDF alterne, mais une page
+       ratee decale tout. On avance donc en gardant le dernier chèque orphelin. */
+    var paires = [], enAttente = null, erreurs = [];
+    pages.forEach(function (p) {
+      if (p.nature === 'erreur') { erreurs.push(p); return; }
+      if (p.nature === 'cheque') {
+        if (enAttente) paires.push({ cheque: enAttente, bdc: null });
+        enAttente = p;
+      } else if (p.nature === 'bdc') {
+        if (enAttente) { paires.push({ cheque: enAttente, bdc: p }); enAttente = null; }
+        else paires.push({ cheque: null, bdc: p });
+      }
+    });
+    if (enAttente) paires.push({ cheque: enAttente, bdc: null });
+
+    paires.forEach(function (pr, i) {
+      pr.rang = i + 1;
+      pr.pages = [pr.cheque && pr.cheque.page, pr.bdc && pr.bdc.page]
+        .filter(function (x) { return x != null; });
+      pr.nom = (pr.bdc && pr.bdc.nomClient) || (pr.cheque && pr.cheque.nomRetenu) || '';
+      pr.motsNom = ensembleNom(
+        ((pr.bdc && pr.bdc.nomClient) || '') + ' ' + ((pr.cheque && pr.cheque.nomRetenu) || ''));
+      pr.montantCheque = pr.cheque ? pr.cheque.montant : null;
+      pr.lettres = pr.cheque ? montantEnLettres(pr.cheque.sommeLettres) : { ok: false, raison: 'aucun chèque apparié' };
+      pr.montantLettres = pr.lettres.ok ? pr.lettres.valeur : null;
+      pr.totalBDC = pr.bdc ? pr.bdc.total : null;
+      pr.numClient = (pr.bdc && pr.bdc.numClient) || '';
+    });
+
+    return { pages: pages, paires: paires, erreurs: erreurs };
+  }
+
+  /* ================================================================
+     9. Rapprochement
+     ================================================================ */
+
+  /** Rapproche les paires du PDF et les lignes SUSI, en passes globales : on
+   *  place d'abord les correspondances sûres (nom ET montant), puis on relâche.
+   *  Une passe gloutonne, paire par paire, échange deux clients de même montant. */
+  function rapprocher(extraction, susi) {
+    var paires = extraction.paires.slice();
+    var lignes = [].concat.apply([], susi.map(function (s) { return s.lignes; }));
+
+    var prisP = {}, prisS = {}, liens = [];
+    function patronyme(nomSusi) {
+      var m = motsNom(nomSusi);
+      return m.length ? m[0] : '';
+    }
+    function memeFamille(paire, ligne) {
+      var fam = patronyme(ligne.nom);
+      if (!fam) return false;
+      if (paire.motsNom[fam]) return true;
+      /* SUSI tronque les noms longs a une largeur de colonne fixe, si bien qu'un
+         prenom compose y arrive coupe en plein milieu. On accepte donc qu'un mot
+         soit le prefixe de l'autre, dans un sens comme dans l'autre. */
+      return Object.keys(paire.motsNom).some(function (m) {
+        return m.length >= 4 && fam.length >= 4
+          && (m.indexOf(fam) === 0 || fam.indexOf(m) === 0);
+      });
+    }
+    function montantConcorde(paire, ligne) {
+      return [paire.montantCheque, paire.totalBDC, paire.montantLettres].some(function (v) {
+        return memeMontant(v, ligne.net) || memeMontant(v, ligne.paiement);
+      });
+    }
+    function memeId(paire, ligne) {
+      return paire.numClient && ligne.idClient && paire.numClient === ligne.idClient;
+    }
+
+    var criteres = [
+      function (p, l) { return memeId(p, l); },
+      function (p, l) { return memeFamille(p, l) && montantConcorde(p, l); },
+      function (p, l) { return memeFamille(p, l); },
+      function (p, l) { return montantConcorde(p, l) && communs(p.motsNom, l.motsNom).length > 0; },
+      function (p, l) { return montantConcorde(p, l); }
+    ];
+
+    criteres.forEach(function (critere, rang) {
+      paires.forEach(function (p, ip) {
+        if (prisP[ip]) return;
+        for (var il = 0; il < lignes.length; il++) {
+          if (prisS[il]) continue;
+          if (critere(p, lignes[il])) {
+            prisP[ip] = true; prisS[il] = true;
+            liens.push({ paire: p, susi: lignes[il], critere: rang });
+            return;
+          }
+        }
+      });
+    });
+
+    var pdfSeuls = paires.filter(function (p, i) { return !prisP[i]; });
+    var susiSeuls = lignes.filter(function (l, i) { return !prisS[i]; });
+    return { liens: liens, pdfSeuls: pdfSeuls, susiSeuls: susiSeuls, lignesSusi: lignes };
+  }
+
+  /* ================================================================
+     10. Contrôles et corrections proposées
+     ================================================================ */
+
+  var GRAVITES = ['CORRECTION', 'NON SAISI', 'A ARBITRER', 'A VERIFIER', 'A REEXTRAIRE', 'CONFORME'];
+
+  function controler(extraction, susi) {
+    var rappro = rapprocher(extraction, susi);
+    var constats = [];
+
+    rappro.liens.forEach(function (lien) {
+      var p = lien.paire, s = lien.susi;
+      var anomalies = [];
+
+      /* Le chèque est-il cohérent avec lui-même ? */
+      var chequeSur = false, valeurCheque = null;
+      if (p.montantCheque != null && p.montantLettres != null) {
+        if (memeMontant(p.montantCheque, p.montantLettres)) {
+          chequeSur = true; valeurCheque = p.montantCheque;
+        } else {
+          anomalies.push({
+            gravite: 'A ARBITRER', type: 'Chèque incohérent',
+            texte: 'Le chèque porte ' + eur(p.montantCheque) + ' € en chiffres et '
+              + eur(p.montantLettres) + ' € en lettres.',
+            solution: 'La banque retient le montant en lettres. À faire trancher avant de corriger SUSI.'
+          });
+        }
+      } else if (p.montantCheque != null) {
+        valeurCheque = p.montantCheque;
+        anomalies.push({
+          gravite: 'A VERIFIER', type: 'Somme en lettres illisible',
+          texte: 'Montant en chiffres ' + eur(p.montantCheque) + ' €, mais la somme en lettres n\'a pas pu être lue'
+            + (p.lettres.raison ? ' (' + p.lettres.raison + ')' : '') + '.',
+          solution: 'Relire la page ' + (p.cheque ? p.cheque.page : '?') + ' du PDF pour confirmer.'
+        });
+      }
+
+      /* Le bon de commande porte parfois son total en lettres : autant s'en servir. */
+      if (p.bdc && p.bdc.sommeLettresBDC) {
+        var lu = montantEnLettres(p.bdc.sommeLettresBDC);
+        if (lu.ok && p.totalBDC != null && !memeMontant(lu.valeur, p.totalBDC)) {
+          anomalies.push({
+            gravite: 'A VERIFIER', type: 'Bon de commande incohérent',
+            texte: 'Le bon de commande totalise ' + eur(p.totalBDC) + ' € en chiffres mais '
+              + eur(lu.valeur) + ' € en lettres (« ' + p.bdc.sommeLettresBDC + ' »).',
+            solution: 'Recompter les articles et le port sur le bon de commande.'
+          });
+        }
+      }
+
+      /* Le bon de commande colle-t-il au chèque ? */
+      if (p.totalBDC != null && valeurCheque != null && !memeMontant(p.totalBDC, valeurCheque)) {
+        anomalies.push({
+          gravite: 'A VERIFIER', type: 'Bon de commande ≠ chèque',
+          texte: 'Total du bon de commande ' + eur(p.totalBDC) + ' €, chèque ' + eur(valeurCheque) + ' €.',
+          solution: 'Vérifier le port et les options sur le bon de commande.'
+        });
+      }
+
+      /* Le cœur : la saisie SUSI. */
+      var reference = chequeSur ? p.montantCheque
+        : (p.montantLettres != null ? p.montantLettres : p.montantCheque);
+      var ecart = (reference != null && s.net != null) ? (reference - s.net) : null;
+      var correction = null;
+      if (ecart != null && Math.abs(ecart) >= 0.005) {
+        correction = reference;
+        anomalies.push({
+          gravite: chequeSur ? 'CORRECTION' : 'A ARBITRER',
+          type: 'Montant saisi dans SUSI erroné',
+          texte: 'SUSI a enregistré ' + eur(s.net) + ' € alors que le chèque vaut ' + eur(reference) + ' €'
+            + (ecart > 0 ? ' : le client est sous-crédité de ' : ' : le client est sur-crédité de ')
+            + eur(Math.abs(ecart)) + ' €.',
+          solution: chequeSur
+            ? 'Corriger la saisie SUSI : ' + eur(s.net) + ' → ' + eur(reference) + ' €.'
+            : 'Trancher le montant du chèque d\'abord, puis corriger SUSI.'
+        });
+      }
+
+      /* Identité du client. */
+      if (p.numClient && s.idClient && p.numClient !== s.idClient) {
+        anomalies.push({
+          gravite: 'A VERIFIER', type: 'N° client divergent',
+          texte: 'Bon de commande n° ' + p.numClient + ', SUSI n° ' + s.idClient + '.',
+          solution: 'Un chiffre a été mal lu d\'un côté ou de l\'autre : vérifier sur le bon de commande.'
+        });
+      }
+      var enCommun = communs(p.motsNom, s.motsNom);
+      if (!enCommun.length && Object.keys(p.motsNom).length) {
+        anomalies.push({
+          gravite: 'A VERIFIER', type: 'Nom divergent',
+          texte: 'Bon de commande « ' + p.nom + ' », SUSI « ' + s.nom + ' ».',
+          solution: 'Rapprochement fait sur le montant seul : confirmer qu\'il s\'agit du même client.'
+        });
+      }
+
+      if (!anomalies.length) {
+        anomalies.push({
+          gravite: 'CONFORME', type: 'Conforme',
+          texte: 'Chèque, bon de commande et SUSI concordent à ' + eur(reference) + ' €.',
+          solution: ''
+        });
+      }
+
+      anomalies.forEach(function (a) {
+        constats.push(Object.assign({
+          client: s.nom || p.nom,
+          lot: s.lot, source: s.source, ligneSusi: s.ligneFeuille,
+          pages: p.pages.join(' / '),
+          noCommande: (p.bdc && p.bdc.noCommande) || '',
+          numClient: p.numClient || s.idClient,
+          montantCheque: p.montantCheque, montantLettres: p.montantLettres,
+          sommeLettres: p.cheque ? p.cheque.sommeLettres : '',
+          totalBDC: p.totalBDC, susiNet: s.net,
+          correction: correction, ecart: ecart,
+          critere: lien.critere
+        }, a));
+      });
+    });
+
+    /* Clients presents dans le PDF mais absents de SUSI. */
+    rappro.pdfSeuls.forEach(function (p) {
+      var ref = p.montantLettres != null && p.montantCheque != null
+        && memeMontant(p.montantLettres, p.montantCheque) ? p.montantCheque
+        : (p.montantCheque != null ? p.montantCheque : p.montantLettres);
+      constats.push({
+        gravite: 'NON SAISI', type: 'Paiement non saisi dans SUSI',
+        client: p.nom || '(nom non lu)',
+        lot: '', source: '', ligneSusi: '',
+        pages: p.pages.join(' / '),
+        noCommande: (p.bdc && p.bdc.noCommande) || '',
+        numClient: p.numClient,
+        montantCheque: p.montantCheque, montantLettres: p.montantLettres,
+        sommeLettres: p.cheque ? p.cheque.sommeLettres : '',
+        totalBDC: p.totalBDC, susiNet: null, correction: ref, ecart: null,
+        texte: 'Ce client figure dans le PDF' + (ref != null ? ' pour ' + eur(ref) + ' €' : '')
+          + ' mais aucune ligne SUSI ne lui correspond.',
+        solution: ref != null
+          ? 'Saisir le paiement de ' + eur(ref) + ' € dans SUSI, ou vérifier qu\'il est dans un lot complémentaire.'
+          : 'Relire la page du PDF : le montant n\'a pas été extrait.'
+      });
+    });
+
+    /* Lignes SUSI sans bon de commande en face. */
+    var extractionIncomplete = extraction.erreurs.length > 0;
+    rappro.susiSeuls.forEach(function (s) {
+      var annule = s.annulation != null && Math.abs(s.annulation) >= 0.005;
+      constats.push({
+        gravite: annule ? 'CONFORME' : 'A VERIFIER',
+        type: annule ? 'Paiement annulé' : 'Saisie sans bon de commande',
+        client: s.nom, lot: s.lot, source: s.source, ligneSusi: s.ligneFeuille,
+        pages: '', noCommande: '', numClient: s.idClient,
+        montantCheque: null, montantLettres: null, sommeLettres: '',
+        totalBDC: null, susiNet: s.net, correction: null, ecart: null,
+        texte: annule
+          ? 'Paiement de ' + eur(s.paiement) + ' € annulé (' + eur(s.annulation) + ' €), effet net ' + eur(s.net) + ' €.'
+          : 'SUSI porte ' + eur(s.net) + ' € pour ce client, sans bon de commande correspondant dans le PDF.',
+        solution: annule ? ''
+          : (extractionIncomplete
+             ? 'À reprendre après avoir réextrait les pages manquantes du PDF.'
+             : 'Vérifier le bon de commande papier : ce paiement est sans justificatif.')
+      });
+    });
+
+    /* Pages que l'extracteur n'a pas pu lire. */
+    if (extraction.erreurs.length) {
+      var pagesKO = extraction.erreurs.map(function (p) { return p.page; });
+      constats.push({
+        gravite: 'A REEXTRAIRE', type: 'Extraction incomplète',
+        client: '', lot: '', source: '', ligneSusi: '',
+        pages: resumerPages(pagesKO), noCommande: '', numClient: '',
+        montantCheque: null, montantLettres: null, sommeLettres: '',
+        totalBDC: null, susiNet: null, correction: null, ecart: null,
+        texte: pagesKO.length + ' page(s) du PDF n\'ont pas été extraites : '
+          + resumerPages(pagesKO) + '.',
+        solution: 'Relancer l\'extraction sur ces pages. Tant qu\'elles manquent, les clients correspondants apparaissent comme « saisie sans bon de commande ».'
+      });
+    }
+
+    var ordre = {};
+    GRAVITES.forEach(function (g, i) { ordre[g] = i; });
+    constats.sort(function (a, b) {
+      return (ordre[a.gravite] - ordre[b.gravite])
+        || String(a.client).localeCompare(String(b.client));
+    });
+
+    return {
+      constats: constats, rapprochement: rappro,
+      bilan: bilan(constats, extraction, susi),
+      pont: pontTotaux(extraction, susi, rappro)
+    };
+  }
+
+  function resumerPages(liste) {
+    var t = liste.slice().sort(function (a, b) { return a - b; }), out = [], i = 0;
+    while (i < t.length) {
+      var j = i;
+      while (j + 1 < t.length && t[j + 1] === t[j] + 1) j++;
+      out.push(j > i ? t[i] + '–' + t[j] : String(t[i]));
+      i = j + 1;
+    }
+    return out.join(', ');
+  }
+
+  /** Le montant que l'on retient pour un cheque : les chiffres quand ils
+   *  s'accordent avec les lettres, sinon ce qui est lisible. */
+  function valeurRetenue(p) {
+    if (p.montantCheque != null && p.montantLettres != null) {
+      return memeMontant(p.montantCheque, p.montantLettres) ? p.montantCheque : p.montantLettres;
+    }
+    return p.montantCheque != null ? p.montantCheque : p.montantLettres;
+  }
+
+
+  /** LE PONT ENTRE LES DEUX TOTAUX.
+   *
+   * « Pourquoi 2 535,77 € d'un cote et 2 558,62 € de l'autre ? » Cette fonction
+   * repond poste par poste, et l'identite se verifie au centime :
+   *
+   *   total des cheques lus
+   *   + ce qui a ete mal saisi          (SUSI - cheque, client par client)
+   *   + les cheques dont le montant n'a pas ete lu   (SUSI l'a, le PDF non)
+   *   - les paiements oublies a la saisie            (le PDF l'a, SUSI non)
+   *   + les saisies sans bon de commande retrouve
+   *   = total saisi dans SUSI
+   *
+   * La demonstration : chaque ligne SUSI est comptee une fois et une seule, donc
+   * la somme retombe forcement sur le total SUSI. Si elle n'y retombe pas, c'est
+   * un defaut du programme, et on l'affiche au lieu de le cacher.
+   */
+  function pontTotaux(extraction, susi, rappro) {
+    var depart = 0, lus = 0;
+    extraction.paires.forEach(function (p) {
+      var v = valeurRetenue(p);
+      if (v != null) { depart += v; lus++; }
+    });
+    var arrivee = 0, nbLignes = 0;
+    susi.forEach(function (s) {
+      s.lignes.forEach(function (l) { arrivee += (l.net || 0); nbLignes++; });
+    });
+
+    var postes = {
+      malSaisi: { cle: 'malSaisi', libelle: 'Montants mal saisis',
+        question: 'SUSI a enregistré autre chose que le chèque', entrees: [] },
+      illisible: { cle: 'illisible', libelle: 'Chèques dont le montant n’a pas été lu',
+        question: 'SUSI porte un montant, le PDF n’en a pas livré', entrees: [] },
+      oublie: { cle: 'oublie', libelle: 'Paiements oubliés à la saisie',
+        question: 'présents dans le PDF, absents de SUSI', entrees: [] },
+      sansBDC: { cle: 'sansBDC', libelle: 'Saisies sans bon de commande retrouvé',
+        question: 'dans SUSI, mais aucun bon de commande en face', entrees: [] }
+    };
+
+    rappro.liens.forEach(function (lien) {
+      var p = lien.paire, s = lien.susi, v = valeurRetenue(p);
+      if (v == null) {
+        postes.illisible.entrees.push({
+          client: s.nom || p.nom, montant: s.net || 0,
+          detail: 'SUSI ' + eur(s.net) + ' €, montant du chèque non extrait'
+            + (p.pages.length ? ' (pages ' + p.pages.join(' / ') + ')' : '')
+        });
+        return;
+      }
+      var d = (s.net || 0) - v;
+      if (Math.abs(d) >= 0.005) {
+        postes.malSaisi.entrees.push({
+          client: s.nom || p.nom, montant: d,
+          detail: 'chèque ' + eur(v) + ' €, SUSI ' + eur(s.net) + ' €'
+        });
+      }
+    });
+
+    rappro.pdfSeuls.forEach(function (p) {
+      var v = valeurRetenue(p);
+      if (v == null) return;      /* ni dans un total ni dans l'autre : sans effet */
+      postes.oublie.entrees.push({
+        client: p.nom || '(nom non lu)', montant: -v,
+        detail: 'chèque de ' + eur(v) + ' €'
+          + (p.pages.length ? ', pages ' + p.pages.join(' / ') : '')
+      });
+    });
+
+    rappro.susiSeuls.forEach(function (s) {
+      postes.sansBDC.entrees.push({
+        client: s.nom, montant: s.net || 0,
+        detail: 'SUSI ' + eur(s.net) + ' €, lot ' + (s.lot || '?')
+          + (s.annulation && Math.abs(s.annulation) >= 0.005
+             ? ' (paiement annulé de ' + eur(s.annulation) + ' €)' : '')
+      });
+    });
+
+    var ordre = ['malSaisi', 'illisible', 'oublie', 'sansBDC'];
+    var retenus = ordre.map(function (k) { return postes[k]; })
+      .filter(function (po) { return po.entrees.length > 0; });
+    retenus.forEach(function (po) {
+      po.total = po.entrees.reduce(function (a, e) { return a + e.montant; }, 0);
+      po.entrees.sort(function (a, b) { return Math.abs(b.montant) - Math.abs(a.montant); });
+    });
+
+    var somme = depart + retenus.reduce(function (a, po) { return a + po.total; }, 0);
+    return {
+      depart: depart, chequesLus: lus,
+      arrivee: arrivee, lignesSusi: nbLignes,
+      postes: retenus,
+      ecart: arrivee - depart,
+      residu: arrivee - somme,
+      equilibre: Math.abs(arrivee - somme) < 0.005
+    };
+  }
+
+  function bilan(constats, extraction, susi) {
+    var n = function (g) {
+      return constats.filter(function (c) { return c.gravite === g; }).length;
+    };
+    var corr = constats.filter(function (c) { return c.gravite === 'CORRECTION'; });
+    var totalSusi = 0, totalCheques = 0, lus = 0;
+    susi.forEach(function (s) {
+      s.lignes.forEach(function (l) { totalSusi += (l.net || 0); });
+    });
+    extraction.paires.forEach(function (p) {
+      var v = valeurRetenue(p);
+      if (v != null) { totalCheques += v; lus++; }
+    });
+
+    /* Qualite de l'appariement : c'est ce qui explique un nombre de paires
+       different du nombre de paiements. Un cheque dont le bon de commande n'a
+       pas ete extrait forme sa propre paire, et gonfle le compte. */
+    var completes = 0, chequesSeuls = 0, bdcSeuls = 0;
+    extraction.paires.forEach(function (p) {
+      if (p.cheque && p.bdc) completes++;
+      else if (p.cheque) chequesSeuls++;
+      else bdcSeuls++;
+    });
+
+    var lignesSusi = susi.reduce(function (a, s) { return a + s.lignes.length; }, 0);
+    return {
+      pages: extraction.pages.length,
+      paires: extraction.paires.length,
+      pairesCompletes: completes,
+      chequesSeuls: chequesSeuls,
+      bdcSeuls: bdcSeuls,
+      chequesLus: lus,
+      chequesIllisibles: extraction.paires.length - lus,
+      pagesNonExtraites: extraction.erreurs.length,
+      lignesSusi: lignesSusi,
+      corrections: corr.length,
+      montantCorrige: corr.reduce(function (a, c) { return a + Math.abs(c.ecart || 0); }, 0),
+      nonSaisis: n('NON SAISI'),
+      aArbitrer: n('A ARBITRER'),
+      aVerifier: n('A VERIFIER'),
+      aReextraire: n('A REEXTRAIRE'),
+      conformes: n('CONFORME'),
+      totalSusi: totalSusi,
+      totalCheques: totalCheques,
+      ecartTotaux: totalCheques - totalSusi,
+      /* Les deux totaux ne sont comparables que si TOUT a ete lu et apparie.
+         Sinon le total des cheques est simplement incomplet, et l'ecart ne veut
+         rien dire : il faut lire les constats client par client. */
+      totauxComparables: extraction.erreurs.length === 0
+        && (extraction.paires.length - lus) === 0
+        && chequesSeuls === 0 && bdcSeuls === 0
+    };
+  }
+
+  /* ================================================================
+     11. Export
+     ================================================================ */
+
+  var COLONNES_EXPORT = [
+    ['gravite', 'Gravité'], ['type', 'Problème rencontré'], ['client', 'Client'],
+    ['lot', 'Lot SUSI'], ['ligneSusi', 'Ligne SUSI'], ['source', 'Fichier SUSI'],
+    ['pages', 'Pages du PDF'], ['noCommande', 'N° commande'], ['numClient', 'N° client'],
+    ['montantCheque', 'Chèque (chiffres)'], ['montantLettres', 'Chèque (lettres)'],
+    ['sommeLettres', 'Somme en toutes lettres'], ['totalBDC', 'Total bon de commande'],
+    ['susiNet', 'Montant saisi SUSI'], ['correction', 'Montant corrigé'],
+    ['ecart', 'Écart (€)'], ['texte', 'Constat'], ['solution', 'Solution appliquée']
+  ];
+
+  function exporterCSV(constats) {
+    var lignes = [COLONNES_EXPORT.map(function (c) { return c[1]; })];
+    constats.forEach(function (c) {
+      lignes.push(COLONNES_EXPORT.map(function (col) {
+        var v = c[col[0]];
+        if (v == null) return '';
+        if (typeof v === 'number') return eur(v).replace('.', ',');
+        return String(v);
+      }));
+    });
+    return '﻿' + lignes.map(function (l) {
+      return l.map(function (v) {
+        return /[";\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v;
+      }).join(';');
+    }).join('\r\n');
+  }
+
+  /* ================================================================
+     Façade
+     ================================================================ */
+
+  racine.AFM = {
+    decoder: decoder, sansAccent: sansAccent,
+    lireCSV: lireCSV, lireXLS: lireXLS, lireXLSX: lireXLSX,
+    montant: montant, eur: eur, memeMontant: memeMontant,
+    montantEnLettres: montantEnLettres,
+    motsNom: motsNom, estBeneficiaire: estBeneficiaire, normaliserId: normaliserId,
+    lireSUSI: lireSUSI, lireExtraction: lireExtraction,
+    rapprocher: rapprocher, controler: controler,
+    exporterCSV: exporterCSV, resumerPages: resumerPages, valeurRetenue: valeurRetenue,
+    pontTotaux: pontTotaux,
+    GRAVITES: GRAVITES, COLONNES_EXPORT: COLONNES_EXPORT
+  };
+})(typeof globalThis !== 'undefined' ? globalThis : this);
+
+if (typeof module !== 'undefined' && module.exports) module.exports = globalThis.AFM;

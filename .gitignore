@@ -1,0 +1,14 @@
+# Aucune donnee client, aucun jeton, jamais.
+.env
+.env.*
+*.csv
+*.xls
+*.xlsx
+*.pdf
+*.jpg
+*.jpeg
+*.png
+
+# Liens et caches d'outils
+.vercel
+node_modules/
