@@ -220,6 +220,13 @@ details.poste[open] .flecheur::before { content: "\25BE  "; }
 .entrees .m.pos { color: var(--rouge); }
 .entrees .m.neg { color: var(--bleu); }
 
+.entrees .m.ni { color: var(--ocre); font-size: 11.5px; }
+.entrees .appuye { font-weight: 650; }
+details.poste.saillant > summary .rang .quoi3 b { color: var(--rouge); }
+details.poste.saillant { border-left: 3px solid var(--rouge); }
+.aucun-oubli { padding: 9px 14px; font-size: 13px; color: var(--vert);
+  background: var(--vert-pale); border-top: 1px solid var(--filet); }
+
 .controle-pont { padding: 9px 14px; font: 11.5px var(--mono); letter-spacing: .03em; }
 .controle-pont.ok { color: var(--vert); background: var(--vert-pale); }
 .controle-pont.ko { color: var(--rouge); background: var(--rouge-pale); }
@@ -306,6 +313,8 @@ summary::marker { content: ""; }
 .colonne dd.faux { color: var(--rouge); }
 .colonne dd.juste { color: var(--vert); }
 .colonne dd.vide { color: var(--encre-tenue); }
+
+.aide-export { margin: 0 0 12px; font-size: 12.5px; color: var(--encre-tenue); }
 
 .rien { text-align: center; padding: 44px 20px; color: var(--encre-douce);
   border: 1px dashed var(--filet-fort); border-radius: var(--r); background: var(--carte); }
@@ -404,8 +413,12 @@ footer a { color: var(--tampon); }
              aria-label="Chercher dans les constats">
       <span class="espaceur"></span>
       <button type="button" id="btn-tout">Tout déplier</button>
-      <button type="button" id="btn-export">Exporter en Excel (.csv)</button>
+      <button type="button" class="principal" id="btn-xlsx"
+              title="Tout le résultat, quel que soit le filtre affiché">Télécharger tout (Excel)</button>
+      <button type="button" id="btn-csv-export"
+              title="Tout le résultat, quel que soit le filtre affiché">Télécharger tout (CSV)</button>
     </div>
+    <p class="aide-export" id="aide-export"></p>
     <div class="constats" id="constats"></div>
   </section>
 
@@ -642,6 +655,11 @@ function rendreBilan(b) {
 
   rendrePont(etat.resultat.pont);
   rendreCouverture(b);
+  texte($('aide-export'),
+    'Le téléchargement Excel contient quatre feuilles — Constats ('
+    + etat.resultat.constats.length + ' lignes), Écart des totaux, Clients non saisis, '
+    + 'Synthèse — avec les montants en nombres, l’en-tête figé et le filtre automatique. '
+    + 'Il emporte tout le résultat, quel que soit le filtre affiché ici.');
   $('bloc-bilan').hidden = false;
 }
 
@@ -672,10 +690,14 @@ function rendrePont(p) {
 
   p.postes.forEach(function (po) {
     var det = document.createElement('details');
-    det.className = 'poste';
+    det.className = 'poste' + (po.cle === 'oublie' ? ' saillant' : '');
+    /* Les clients non saisis sont la liste la plus actionnable : elle s'ouvre
+       d'elle-meme, l'agent n'a pas a la chercher. */
+    det.open = po.ouvertParDefaut === true;
     var som = document.createElement('summary');
-    som.appendChild(rang(po.libelle, po.question,
-      po.entrees.length + ' client' + (po.entrees.length > 1 ? 's' : ''),
+    var combien = po.entrees.length + ' client' + (po.entrees.length > 1 ? 's' : '');
+    if (po.sansMontant) combien += ', dont ' + po.sansMontant + ' sans montant';
+    som.appendChild(rang(po.libelle, po.question, combien,
       (po.total >= 0 ? '+ ' : '− ') + eur(Math.abs(po.total)),
       po.total >= 0 ? 'pos' : 'neg', '', true));
     det.appendChild(som);
@@ -686,12 +708,15 @@ function rendrePont(p) {
       var li = document.createElement('li');
       var n = document.createElement('span');
       n.className = 'nom-c';
-      n.appendChild(texte(document.createElement('span'), e.client));
+      var nom = texte(document.createElement('span'), e.client);
+      if (po.cle === 'oublie') nom.className = 'appuye';
+      n.appendChild(nom);
       n.appendChild(texte(document.createElement('small'), e.detail));
       li.appendChild(n);
-      var m = texte(document.createElement('span'),
-        (e.montant >= 0 ? '+ ' : '− ') + eur(Math.abs(e.montant)));
-      m.className = 'm ' + (e.montant >= 0 ? 'pos' : 'neg');
+      var m = texte(document.createElement('span'), e.sansMontant
+        ? 'à chiffrer'
+        : (e.montant >= 0 ? '+ ' : '− ') + eur(Math.abs(e.montant)));
+      m.className = 'm ' + (e.sansMontant ? 'ni' : (e.montant >= 0 ? 'pos' : 'neg'));
       li.appendChild(m);
       ul.appendChild(li);
     });
@@ -701,6 +726,16 @@ function rendrePont(p) {
 
   d.appendChild(rang('Total saisi SUSI', null, p.lignesSusi + ' lignes de paiement',
     eur(p.arrivee), '', 'borne arrivee'));
+
+  if (!p.nonSaisis) {
+    var rien = document.createElement('div');
+    rien.className = 'aucun-oubli';
+    rien.textContent = 'Aucun client du PDF ne manque dans '
+      + (p.fichiersSusi.length === 1 ? p.fichiersSusi[0]
+         : 'les ' + p.fichiersSusi.length + ' exports SUSI')
+      + ' : chaque bon de commande extrait a trouvé sa ligne de paiement.';
+    d.appendChild(rien);
+  }
 
   var c = document.createElement('div');
   c.className = 'controle-pont ' + (p.equilibre ? 'ok' : 'ko');
@@ -1016,17 +1051,42 @@ $('btn-tout').onclick = function () {
   $('btn-tout').textContent = ouvrir ? 'Tout replier' : 'Tout déplier';
 };
 
-$('btn-export').onclick = function () {
-  if (!etat.resultat) return;
-  var contenu = AFM.exporterCSV(filtrer());
-  var url = URL.createObjectURL(new Blob([contenu], { type: 'text/csv;charset=utf-8' }));
+/** Le nom du fichier porte le lot et la date : un agent qui enchaine les lots ne
+ *  doit pas ecraser son fichier precedent a chaque telechargement. */
+function nomFichier(extension) {
+  var lot = (etat.susi[0] && etat.susi[0].enteteLot.lot) || 'lot';
+  return 'controle-' + lot + '-' + new Date().toISOString().slice(0, 10) + '.' + extension;
+}
+
+function telecharger(donnees, type, nom) {
+  var url = URL.createObjectURL(new Blob([donnees], { type: type }));
   var a = document.createElement('a');
   a.href = url;
-  /* Le nom porte le lot et la date : un agent qui enchaine les lots ne doit pas
-     ecraser son fichier precedent a chaque export. */
-  var lot = (etat.susi[0] && etat.susi[0].enteteLot.lot) || 'lot';
-  a.download = 'controle-' + lot + '-' + new Date().toISOString().slice(0, 10) + '.csv';
+  a.download = nom;
+  document.body.appendChild(a);
   a.click();
-  setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+  a.remove();
+  setTimeout(function () { URL.revokeObjectURL(url); }, 8000);
+}
+
+/* Les deux telechargements emportent TOUT le resultat, sans tenir compte du
+   filtre affiche : l'agent trie et filtre ensuite dans Excel, ou il a le
+   classeur entier sous la main. */
+$('btn-xlsx').onclick = function () {
+  if (!etat.resultat) return;
+  try {
+    telecharger(AFM.exporterXLSX(etat.resultat),
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      nomFichier('xlsx'));
+  } catch (e) {
+    avis('Le classeur Excel n’a pas pu être créé : ' + e.message
+      + ' — le téléchargement CSV reste disponible.');
+  }
+};
+
+$('btn-csv-export').onclick = function () {
+  if (!etat.resultat) return;
+  telecharger(AFM.exporterCSV(etat.resultat.constats),
+    'text/csv;charset=utf-8', nomFichier('csv'));
 };
 </script>

@@ -1209,8 +1209,9 @@
         question: 'SUSI a enregistré autre chose que le chèque', entrees: [] },
       illisible: { cle: 'illisible', libelle: 'Chèques dont le montant n’a pas été lu',
         question: 'SUSI porte un montant, le PDF n’en a pas livré', entrees: [] },
-      oublie: { cle: 'oublie', libelle: 'Paiements oubliés à la saisie',
-        question: 'présents dans le PDF, absents de SUSI', entrees: [] },
+      oublie: { cle: 'oublie', libelle: 'Clients non saisis dans SUSI',
+        question: 'présents dans le PDF extrait, introuvables dans les exports SUSI',
+        ouvertParDefaut: true, entrees: [] },
       sansBDC: { cle: 'sansBDC', libelle: 'Saisies sans bon de commande retrouvé',
         question: 'dans SUSI, mais aucun bon de commande en face', entrees: [] }
     };
@@ -1234,13 +1235,22 @@
       }
     });
 
+    /* On liste TOUS les orphelins du PDF, y compris ceux dont le montant n'a pas
+       ete extrait. Ceux-la pesent zero dans les deux totaux, donc ils etaient
+       ecartes du pont sans un mot — alors qu'un paiement ni saisi ni chiffre est
+       le cas le plus grave qui puisse sortir de ce controle. */
     rappro.pdfSeuls.forEach(function (p) {
       var v = valeurRetenue(p);
-      if (v == null) return;      /* ni dans un total ni dans l'autre : sans effet */
+      var ou = [];
+      if (p.pages.length) ou.push('pages ' + p.pages.join(' / '));
+      if (p.numClient) ou.push('n° client ' + p.numClient);
+      if (p.bdc && p.bdc.noCommande) ou.push('commande ' + p.bdc.noCommande);
       postes.oublie.entrees.push({
-        client: p.nom || '(nom non lu)', montant: -v,
-        detail: 'chèque de ' + eur(v) + ' €'
-          + (p.pages.length ? ', pages ' + p.pages.join(' / ') : '')
+        client: p.nom || '(nom non lu)',
+        montant: v != null ? -v : 0,
+        sansMontant: v == null,
+        detail: (v != null ? 'chèque de ' + eur(v) + ' €' : 'aucun montant en chiffres extrait')
+          + (ou.length ? ' — ' + ou.join(', ') : '')
       });
     });
 
@@ -1258,7 +1268,12 @@
       .filter(function (po) { return po.entrees.length > 0; });
     retenus.forEach(function (po) {
       po.total = po.entrees.reduce(function (a, e) { return a + cts(e.montant); }, 0) / 100;
-      po.entrees.sort(function (a, b) { return Math.abs(b.montant) - Math.abs(a.montant); });
+      po.sansMontant = po.entrees.filter(function (e) { return e.sansMontant; }).length;
+      po.entrees.sort(function (a, b) {
+        /* les montants manquants d'abord : c'est ce qui reclame une relecture */
+        if (!!a.sansMontant !== !!b.sansMontant) return a.sansMontant ? -1 : 1;
+        return Math.abs(b.montant) - Math.abs(a.montant);
+      });
     });
 
     var sommeC = departC + retenus.reduce(function (a, po) { return a + cts(po.total); }, 0);
@@ -1268,7 +1283,9 @@
       postes: retenus,
       ecart: (arriveeC - departC) / 100,
       residu: (arriveeC - sommeC) / 100,
-      equilibre: arriveeC === sommeC
+      equilibre: arriveeC === sommeC,
+      nonSaisis: postes.oublie.entrees.length,
+      fichiersSusi: susi.map(function (x) { return x.fichier; }).filter(Boolean)
     };
   }
 
@@ -1362,6 +1379,312 @@
     }).join('\r\n');
   }
 
+
+  /* ================================================================
+     11 bis. Ecriture d'un classeur Excel
+     ----------------------------------------------------------------
+     L'agent du service client doit pouvoir reprendre le resultat dans Excel :
+     trier, filtrer, additionner. Un CSV ne porte ni type ni mise en forme, et
+     les montants y arrivent parfois en texte. On ecrit donc un vrai .xlsx.
+
+     Le zip est en methode « stocke » : sans compression, aucune dependance a un
+     deflate n'est necessaire, et le fichier reste parfaitement valide. Un
+     classeur de quelques centaines de lignes pese alors quelques centaines de
+     kilo-octets, ce qui est sans consequence.
+     ================================================================ */
+
+  var TABLE_CRC = (function () {
+    var t = new Uint32Array(256);
+    for (var n = 0; n < 256; n++) {
+      var c = n;
+      for (var k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+      t[n] = c >>> 0;
+    }
+    return t;
+  })();
+
+  function crc32(octets) {
+    var c = 0xFFFFFFFF;
+    for (var i = 0; i < octets.length; i++) {
+      c = TABLE_CRC[(c ^ octets[i]) & 0xFF] ^ (c >>> 8);
+    }
+    return (c ^ 0xFFFFFFFF) >>> 0;
+  }
+
+  function utf8(texte) {
+    return new TextEncoder().encode(texte);
+  }
+
+  /** Zip en methode « stocke ». Renvoie un Uint8Array. */
+  function zipStocke(entrees) {
+    var d = new Date();
+    var heure = ((d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1)) & 0xFFFF;
+    var jour = (((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate()) & 0xFFFF;
+
+    var morceaux = [], central = [], position = 0;
+
+    entrees.forEach(function (e) {
+      var nom = utf8(e.nom), contenu = e.contenu, somme = crc32(contenu);
+      var tete = new Uint8Array(30 + nom.length);
+      var vt = new DataView(tete.buffer);
+      vt.setUint32(0, 0x04034B50, true);
+      vt.setUint16(4, 20, true);
+      vt.setUint16(6, 0x0800, true);          /* noms en UTF-8 */
+      vt.setUint16(8, 0, true);               /* stocke */
+      vt.setUint16(10, heure, true);
+      vt.setUint16(12, jour, true);
+      vt.setUint32(14, somme, true);
+      vt.setUint32(18, contenu.length, true);
+      vt.setUint32(22, contenu.length, true);
+      vt.setUint16(26, nom.length, true);
+      vt.setUint16(28, 0, true);
+      tete.set(nom, 30);
+      morceaux.push(tete, contenu);
+
+      var ce = new Uint8Array(46 + nom.length);
+      var vc = new DataView(ce.buffer);
+      vc.setUint32(0, 0x02014B50, true);
+      vc.setUint16(4, 20, true);
+      vc.setUint16(6, 20, true);
+      vc.setUint16(8, 0x0800, true);
+      vc.setUint16(10, 0, true);
+      vc.setUint16(12, heure, true);
+      vc.setUint16(14, jour, true);
+      vc.setUint32(16, somme, true);
+      vc.setUint32(20, contenu.length, true);
+      vc.setUint32(24, contenu.length, true);
+      vc.setUint16(28, nom.length, true);
+      vc.setUint32(42, position, true);
+      ce.set(nom, 46);
+      central.push(ce);
+
+      position += tete.length + contenu.length;
+    });
+
+    var tailleCentral = central.reduce(function (a, x) { return a + x.length; }, 0);
+    var fin = new Uint8Array(22);
+    var vf = new DataView(fin.buffer);
+    vf.setUint32(0, 0x06054B50, true);
+    vf.setUint16(8, entrees.length, true);
+    vf.setUint16(10, entrees.length, true);
+    vf.setUint32(12, tailleCentral, true);
+    vf.setUint32(16, position, true);
+
+    var tout = morceaux.concat(central, [fin]);
+    var total = tout.reduce(function (a, x) { return a + x.length; }, 0);
+    var out = new Uint8Array(total), p = 0;
+    tout.forEach(function (x) { out.set(x, p); p += x.length; });
+    return out;
+  }
+
+  function echapXML(v) {
+    return String(v == null ? '' : v)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;').replace(/'/g, '&apos;')
+      /* Excel refuse les caracteres de controle */
+      .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '');
+  }
+
+  function colonneExcel(i) {
+    var n = '', k = i + 1;
+    while (k > 0) { var r = (k - 1) % 26; n = String.fromCharCode(65 + r) + n; k = (k - r - 1) / 26; }
+    return n;
+  }
+
+  /** Une cellule : un nombre, ou du texte. `gras` pour un en-tete. */
+  function cel(valeur, gras) {
+    if (typeof valeur === 'number' && isFinite(valeur)) {
+      return { nombre: valeur, style: 2 };
+    }
+    return { texte: valeur == null ? '' : String(valeur), style: gras ? 1 : 0 };
+  }
+
+  function feuilleXML(lignes) {
+    var nbCol = lignes.reduce(function (a, l) { return Math.max(a, l.length); }, 1);
+    var largeurs = [];
+    for (var c = 0; c < nbCol; c++) {
+      var max = 10;
+      lignes.forEach(function (l) {
+        var v = l[c];
+        var t = v == null ? '' : (v.texte !== undefined ? v.texte : String(v.nombre));
+        max = Math.max(max, Math.min(58, t.length + 2));
+      });
+      largeurs.push('<col min="' + (c + 1) + '" max="' + (c + 1) + '" width="' + max + '" customWidth="1"/>');
+    }
+
+    var corps = lignes.map(function (l, i) {
+      var cellules = l.map(function (v, c) {
+        if (v == null) return '';
+        var ref = colonneExcel(c) + (i + 1);
+        if (v.nombre !== undefined) {
+          return '<c r="' + ref + '" s="' + v.style + '"><v>' + v.nombre + '</v></c>';
+        }
+        if (v.texte === '') return '';
+        return '<c r="' + ref + '" s="' + v.style + '" t="inlineStr"><is><t xml:space="preserve">'
+          + echapXML(v.texte) + '</t></is></c>';
+      }).join('');
+      return '<row r="' + (i + 1) + '">' + cellules + '</row>';
+    }).join('');
+
+    var etendue = 'A1:' + colonneExcel(nbCol - 1) + Math.max(1, lignes.length);
+    return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+      + '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+      + '<dimension ref="' + etendue + '"/>'
+      + '<sheetViews><sheetView workbookViewId="0">'
+      + '<pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/>'
+      + '</sheetView></sheetViews>'
+      + '<cols>' + largeurs.join('') + '</cols>'
+      + '<sheetData>' + corps + '</sheetData>'
+      + '<autoFilter ref="' + etendue + '"/>'
+      + '</worksheet>';
+  }
+
+  var STYLES = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+    + '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+    + '<numFmts count="1"><numFmt numFmtId="164" formatCode="#,##0.00"/></numFmts>'
+    + '<fonts count="2">'
+    + '<font><sz val="11"/><name val="Calibri"/></font>'
+    + '<font><b/><sz val="11"/><name val="Calibri"/></font></fonts>'
+    + '<fills count="2"><fill><patternFill patternType="none"/></fill>'
+    + '<fill><patternFill patternType="gray125"/></fill></fills>'
+    + '<borders count="1"><border/></borders>'
+    + '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
+    + '<cellXfs count="3">'
+    + '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
+    + '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>'
+    + '<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'
+    + '</cellXfs>'
+    + '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>'
+    + '</styleSheet>';
+
+  function classeurXLSX(feuilles) {
+    var TYPE = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/';
+    var ct = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+      + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+      + '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+      + '<Default Extension="xml" ContentType="application/xml"/>'
+      + '<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'
+      + '<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>'
+      + feuilles.map(function (f, i) {
+          return '<Override PartName="/xl/worksheets/sheet' + (i + 1)
+            + '.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>';
+        }).join('')
+      + '</Types>';
+
+    var rels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+      + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+      + '<Relationship Id="rId1" Type="' + TYPE + 'officeDocument" Target="xl/workbook.xml"/>'
+      + '</Relationships>';
+
+    var wb = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+      + '<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
+      + ' xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>'
+      + feuilles.map(function (f, i) {
+          return '<sheet name="' + echapXML(f.nom.slice(0, 31)) + '" sheetId="' + (i + 1)
+            + '" r:id="rId' + (i + 1) + '"/>';
+        }).join('')
+      + '</sheets></workbook>';
+
+    var wbRels = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+      + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+      + feuilles.map(function (f, i) {
+          return '<Relationship Id="rId' + (i + 1) + '" Type="' + TYPE
+            + 'worksheet" Target="worksheets/sheet' + (i + 1) + '.xml"/>';
+        }).join('')
+      + '<Relationship Id="rId' + (feuilles.length + 1) + '" Type="' + TYPE
+      + 'styles" Target="styles.xml"/></Relationships>';
+
+    var entrees = [
+      { nom: '[Content_Types].xml', contenu: utf8(ct) },
+      { nom: '_rels/.rels', contenu: utf8(rels) },
+      { nom: 'xl/workbook.xml', contenu: utf8(wb) },
+      { nom: 'xl/_rels/workbook.xml.rels', contenu: utf8(wbRels) },
+      { nom: 'xl/styles.xml', contenu: utf8(STYLES) }
+    ];
+    feuilles.forEach(function (f, i) {
+      entrees.push({ nom: 'xl/worksheets/sheet' + (i + 1) + '.xml', contenu: utf8(feuilleXML(f.lignes)) });
+    });
+    return zipStocke(entrees);
+  }
+
+  /** Le classeur complet du controle : quatre feuilles, tout le resultat. */
+  function exporterXLSX(resultat) {
+    var b = resultat.bilan, po = resultat.pont;
+
+    /* --- 1. Constats --- */
+    var MONNAIE = ['montantCheque', 'montantLettres', 'totalBDC', 'susiNet', 'correction', 'ecart'];
+    var constats = [COLONNES_EXPORT.map(function (c) { return cel(c[1], true); })];
+    resultat.constats.forEach(function (c) {
+      constats.push(COLONNES_EXPORT.map(function (col) {
+        var v = c[col[0]];
+        if (MONNAIE.indexOf(col[0]) >= 0) {
+          return v == null || v === '' ? cel('') : cel(cts(v) / 100);
+        }
+        return cel(v == null ? '' : v);
+      }));
+    });
+
+    /* --- 2. Ecart des totaux, poste par poste --- */
+    var pont = [['Poste', 'Client', 'Détail', 'Montant (€)'].map(function (t) { return cel(t, true); })];
+    pont.push([cel('Total des chèques lus', true), cel(''),
+               cel(po.chequesLus + ' chèques'), cel(po.depart)]);
+    po.postes.forEach(function (x) {
+      pont.push([cel(x.libelle, true), cel(''),
+                 cel(x.question + ' — ' + x.entrees.length + ' client(s)'), cel(x.total)]);
+      x.entrees.forEach(function (e) {
+        pont.push([cel(''), cel(e.client), cel(e.detail),
+                   e.sansMontant ? cel('à chiffrer') : cel(e.montant)]);
+      });
+    });
+    pont.push([cel('Total saisi SUSI', true), cel(''),
+               cel(po.lignesSusi + ' lignes de paiement'), cel(po.arrivee)]);
+    pont.push([cel('Contrôle', true), cel(''),
+               cel(po.equilibre ? 'la somme des postes retombe exactement sur le total SUSI'
+                                : 'résidu inexpliqué — à signaler'), cel(po.residu)]);
+
+    /* --- 3. Clients non saisis : la liste que l'agent traite --- */
+    var oublie = po.postes.filter(function (x) { return x.cle === 'oublie'; })[0];
+    var nonSaisis = [['Client', 'Montant du chèque (€)', 'Où le trouver dans le PDF']
+      .map(function (t) { return cel(t, true); })];
+    if (oublie) {
+      oublie.entrees.forEach(function (e) {
+        nonSaisis.push([cel(e.client),
+                        e.sansMontant ? cel('à chiffrer') : cel(Math.abs(e.montant)),
+                        cel(e.detail)]);
+      });
+    } else {
+      nonSaisis.push([cel('Aucun'), cel(''),
+                      cel('chaque bon de commande extrait a trouvé sa ligne de paiement')]);
+    }
+
+    /* --- 4. Synthese --- */
+    var synthese = [['Indicateur', 'Valeur'].map(function (t) { return cel(t, true); })];
+    [['Pages lues dans le PDF', b.pages],
+     ['Paires chèque + bon de commande', b.paires],
+     ['dont paires complètes', b.pairesCompletes],
+     ['Chèques avec montant lisible', b.chequesLus],
+     ['Chèques sans montant lisible', b.chequesIllisibles],
+     ['Pages non extraites', b.pagesNonExtraites],
+     ['Lignes de paiement dans SUSI', b.lignesSusi],
+     ['Corrections proposées', b.corrections],
+     ['Montant corrigé (€)', b.montantCorrige],
+     ['Clients non saisis', b.nonSaisis],
+     ['À arbitrer', b.aArbitrer],
+     ['À vérifier', b.aVerifier],
+     ['Conformes', b.conformes],
+     ['Total des chèques lus (€)', b.totalCheques],
+     ['Total saisi SUSI (€)', b.totalSusi],
+     ['Écart des totaux (€)', b.ecartTotaux]
+    ].forEach(function (r) { synthese.push([cel(r[0]), cel(r[1])]); });
+
+    return classeurXLSX([
+      { nom: 'Constats', lignes: constats },
+      { nom: 'Écart des totaux', lignes: pont },
+      { nom: 'Clients non saisis', lignes: nonSaisis },
+      { nom: 'Synthèse', lignes: synthese }
+    ]);
+  }
+
   /* ================================================================
      Façade
      ================================================================ */
@@ -1374,7 +1697,8 @@
     motsNom: motsNom, estBeneficiaire: estBeneficiaire, normaliserId: normaliserId,
     lireSUSI: lireSUSI, lireExtraction: lireExtraction,
     rapprocher: rapprocher, controler: controler,
-    exporterCSV: exporterCSV, resumerPages: resumerPages, valeurRetenue: valeurRetenue,
+    exporterCSV: exporterCSV, exporterXLSX: exporterXLSX, resumerPages: resumerPages,
+    valeurRetenue: valeurRetenue,
     pontTotaux: pontTotaux,
     GRAVITES: GRAVITES, COLONNES_EXPORT: COLONNES_EXPORT
   };
