@@ -968,7 +968,10 @@ $('btn-export').onclick = function () {
   var url = URL.createObjectURL(new Blob([contenu], { type: 'text/csv;charset=utf-8' }));
   var a = document.createElement('a');
   a.href = url;
-  a.download = 'controle-remise.csv';
+  /* Le nom porte le lot et la date : un agent qui enchaine les lots ne doit pas
+     ecraser son fichier precedent a chaque export. */
+  var lot = (etat.susi[0] && etat.susi[0].enteteLot.lot) || 'lot';
+  a.download = 'controle-' + lot + '-' + new Date().toISOString().slice(0, 10) + '.csv';
   a.click();
   setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
 };
