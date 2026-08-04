@@ -12,3 +12,6 @@
 # Liens et caches d'outils
 .vercel
 node_modules/
+
+# Le code de l extracteur vit dans son propre projet Replit, pas ici.
+Deep-PDF-Extractor/

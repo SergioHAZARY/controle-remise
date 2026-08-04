@@ -9,19 +9,41 @@ corrigé pour chaque paiement mal saisi.
 
 ---
 
-## Aucune donnée ne quitte le poste de travail
+## Le parcours de travail
 
-Les fichiers sont lus **dans le navigateur**. Il n'y a pas de serveur, pas
-d'envoi, pas de stockage. Ce n'est pas une intention : `vercel.json` pose
-l'en-tête
+```
+   PDF Extractor  ──►  Extraction du PDF  ──►  Exports SUSI  ──►  Contrôle
+   (cadre intégré)         (.csv)              (.xls / .xlsx)
+```
+
+L'extracteur est embarqué dans la page, à gauche des dépôts. C'est
+l'application telle qu'elle tourne — même code, même clé, mêmes résultats —
+plutôt qu'un portage dégradé : elle convertit les pages avec `pdftoppm`
+(poppler), un binaire natif, puis appelle Gemini page par page. Ni l'un ni
+l'autre ne fonctionne dans un navigateur, et une fonction serverless Vercel n'a
+pas poppler.
+
+## Où vont les données, précisément
+
+| Étape | Ce qui se passe |
+|---|---|
+| **Extraction du PDF** | le PDF **part vers l'extracteur** pour y être lu. Le cadre ne se charge qu'après un clic explicite, et la page le dit avant. |
+| **Comparaison, contrôle, export** | **tout reste dans le navigateur.** Aucun envoi, aucun serveur, aucun stockage. |
+
+Ce n'est pas une intention : `vercel.json` pose l'en-tête
 
 ```
 connect-src 'none'
 ```
 
-qui **interdit à la page toute requête réseau** — ni `fetch`, ni `XHR`, ni
-WebSocket. Les chèques et les exports déposés par l'agent ne *peuvent pas*
-partir, même si le code essayait.
+qui **interdit à la page elle-même toute requête réseau** — ni `fetch`, ni `XHR`,
+ni WebSocket. Les exports SUSI et le CSV déposés par l'agent ne *peuvent pas*
+partir. Le seul autre domaine autorisé l'est uniquement dans un cadre
+(`frame-src`), et seulement celui de l'extracteur.
+
+> Une garantie de confidentialité fausse est pire qu'une garantie absente. Le
+> cachet de la page dit donc « comparaison locale », et non plus « rien n'est
+> envoyé » : l'extraction, elle, passe par un service.
 
 C'est aussi pourquoi les trois lecteurs de fichiers sont écrits à la main dans
 [`moteur.js`](moteur.js), sans aucune bibliothèque tierce :

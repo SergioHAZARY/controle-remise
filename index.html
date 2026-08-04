@@ -122,7 +122,21 @@ h1 { margin: 0 0 6px; font-size: clamp(22px, 3.2vw, 30px); font-weight: 650;
   letter-spacing: .14em; text-transform: uppercase; color: var(--encre-tenue); }
 .section > .aide { margin: 0 0 14px; color: var(--encre-douce); font-size: 14px; max-width: 74ch; }
 
-.fentes { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+/* L'atelier : l'extracteur a gauche, les depots a droite. Le sens de lecture
+   suit le sens du travail. */
+.atelier { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(300px, 1fr);
+  gap: 14px; align-items: start; }
+.depots-colonne { display: flex; flex-direction: column; gap: 14px; }
+@media (max-width: 900px) { .atelier { grid-template-columns: 1fr; } }
+
+.extracteur::before { background: var(--tampon); }
+.avertissement-cadre { margin: 0; font-size: 12.5px; color: var(--ocre);
+  background: var(--ocre-pale); border-radius: var(--r); padding: 7px 9px; }
+.cadre-extracteur:empty { display: none; }
+.cadre-extracteur { margin-top: 4px; border: 1px solid var(--filet-fort);
+  border-radius: var(--r); overflow: hidden; background: var(--carte-creux); }
+.cadre-extracteur iframe { display: block; width: 100%; height: 620px; border: 0; }
+a.bouton { text-decoration: none; display: inline-block; }
 
 .fente { position: relative; background: var(--carte); border: 1px solid var(--filet);
   border-radius: var(--r); padding: 16px 16px 14px; display: flex; flex-direction: column; gap: 10px;
@@ -349,7 +363,7 @@ footer a { color: var(--tampon); }
         relit la somme écrite en toutes lettres sur chaque chèque, la rapproche du bon de commande
         et de la saisie, puis propose le montant corrigé.</p>
     </div>
-    <p class="cachet">Traitement local<b>Rien n'est envoyé</b>aucun serveur</p>
+    <p class="cachet">Comparaison locale<b>Vos fichiers restent</b>dans le navigateur</p>
   </div>
 </header>
 
@@ -361,37 +375,58 @@ footer a { color: var(--tampon); }
       <code>09072026FR ATLAS III FID 50CH22</code>. Un lot scindé en
       <code>SUSI 1</code> et <code>SUSI 2</code> se dépose en une seule fois.</p>
 
-    <div class="fentes">
-      <div class="fente" id="fente-csv">
-        <h3>Extraction du PDF</h3>
-        <p class="quoi">Le fichier produit par votre extracteur : une ligne par page, chèques et
-          bons de commande mêlés.</p>
-        <p class="formats">.csv · une ligne par page</p>
+    <div class="atelier">
+
+      <!-- Gauche : l'extracteur, première étape du travail -->
+      <div class="fente extracteur" id="fente-extracteur">
+        <h3>PDF Extractor</h3>
+        <p class="quoi">Transforme le PDF des bons de commande et des chèques en un
+          fichier <code>.csv</code>, une ligne par page. C'est la pièce à déposer ensuite
+          juste à droite.</p>
+        <p class="avertissement-cadre">Le PDF est envoyé à votre extracteur pour y être
+          lu. Le cadre ne se charge qu'après votre clic — rien ne part avant.</p>
         <div class="rangee">
-          <button type="button" id="btn-csv">Choisir le fichier</button>
-          <input type="file" id="in-csv" accept=".csv,.txt,text/csv" class="cachotte">
+          <button type="button" class="principal" id="btn-ouvrir-extracteur">Ouvrir l'extracteur ici</button>
+          <a class="bouton" id="lien-extracteur"
+             href="https://deep-pdf-extractor.replit.app/" target="_blank"
+             rel="noopener noreferrer">Ouvrir dans un onglet</a>
         </div>
-        <ul class="depots" id="liste-csv"></ul>
+        <div class="cadre-extracteur" id="cadre-extracteur"></div>
       </div>
 
-      <div class="fente" id="fente-susi">
-        <h3>Exports SUSI</h3>
-        <p class="quoi">Le détail des paiements enregistrés, tel que SUSI l'exporte. Plusieurs
-          fichiers acceptés pour un lot scindé.</p>
-        <p class="formats">.xls · .xlsx · .csv</p>
-        <div class="rangee">
-          <button type="button" id="btn-susi">Choisir les fichiers</button>
-          <input type="file" id="in-susi" accept=".xls,.xlsx,.csv" multiple class="cachotte">
+      <!-- Droite : les deux dépôts -->
+      <div class="depots-colonne">
+        <div class="fente" id="fente-csv">
+          <h3>Extraction du PDF</h3>
+          <p class="quoi">Le fichier produit par l'extracteur : une ligne par page,
+            chèques et bons de commande mêlés.</p>
+          <p class="formats">.csv · une ligne par page</p>
+          <div class="rangee">
+            <button type="button" id="btn-csv">Choisir le fichier</button>
+            <input type="file" id="in-csv" accept=".csv,.txt,text/csv" class="cachotte">
+          </div>
+          <ul class="depots" id="liste-csv"></ul>
         </div>
-        <ul class="depots" id="liste-susi"></ul>
+
+        <div class="fente" id="fente-susi">
+          <h3>Exports SUSI</h3>
+          <p class="quoi">Le détail des paiements enregistrés, tel que SUSI l'exporte.
+            Plusieurs fichiers acceptés pour un lot scindé.</p>
+          <p class="formats">.xls · .xlsx · .csv</p>
+          <div class="rangee">
+            <button type="button" id="btn-susi">Choisir les fichiers</button>
+            <input type="file" id="in-susi" accept=".xls,.xlsx,.csv" multiple class="cachotte">
+          </div>
+          <ul class="depots" id="liste-susi"></ul>
+        </div>
+
+        <div class="rangee">
+          <button type="button" class="principal" id="btn-lancer" disabled>Lancer le contrôle</button>
+          <button type="button" id="btn-vider">Vider</button>
+        </div>
+        <div id="erreur"></div>
       </div>
     </div>
-
-    <div class="rangee" style="margin-top:14px">
-      <button type="button" class="principal" id="btn-lancer" disabled>Lancer le contrôle</button>
-      <button type="button" id="btn-vider">Vider</button>
-    </div>
-    <div id="erreur"></div>
   </section>
 
   <section class="section" id="bloc-bilan" hidden>
@@ -416,46 +451,6 @@ footer a { color: var(--tampon); }
     </div>
     <p class="aide-export" id="aide-export"></p>
     <div class="constats" id="constats"></div>
-  </section>
-
-  <section class="section">
-    <h2>Les six contrôles</h2>
-    <p class="aide">Chacun compare deux sources qui devraient dire la même chose. Quand elles
-      diffèrent, le constat nomme la source qui fait foi.</p>
-    <div class="methode">
-      <article>
-        <h3>Le montant en chiffres fait foi</h3>
-        <p>C'est lui, et lui seul, qui sert de référence : celui du chèque, à défaut le total du
-          bon de commande. Les deux sont extraits en chiffres, donc fiables.</p>
-      </article>
-      <article>
-        <h3>La somme en lettres reste affichée</h3>
-        <p>Elle est lue, montrée et exportée, mais elle n'entre jamais dans le calcul : l'OCR la
-          tronque trop souvent — <code>quarante huit E. quatres</code> se lit 48,04 quand le
-          chèque porte 48,88. Un désaccord avec les chiffres est signalé
-          <code>≠ chiffres</code>, à vous de juger s'il mérite une relecture.</p>
-      </article>
-      <article>
-        <h3>Bon de commande contre chèque</h3>
-        <p>Le total commandé, port et options compris, doit égaler le chèque joint.</p>
-      </article>
-      <article>
-        <h3>Chèque contre saisie SUSI</h3>
-        <p>Le cœur du contrôle. Quand SUSI porte autre chose que le montant en chiffres, le
-          montant corrigé est calculé et l'écart chiffré <strong>au centime</strong> : les sommes
-          sont comptées en centimes entiers, jamais arrondies.</p>
-      </article>
-      <article>
-        <h3>Identité du client</h3>
-        <p>Nom et numéro client sont comparés entre le bon de commande et SUSI. Un chiffre
-          transposé sur un numéro à huit positions passe autrement inaperçu.</p>
-      </article>
-      <article>
-        <h3>Rien d'oublié</h3>
-        <p>Un paiement présent dans le PDF mais absent de SUSI, une saisie sans bon de commande,
-          une page que l'extracteur n'a pas lue : chaque manque est nommé.</p>
-      </article>
-    </div>
   </section>
 
   <footer>
@@ -979,6 +974,24 @@ function rendre() {
 }
 
 /* --- Actions ------------------------------------------------------------- */
+
+/* Le cadre de l'extracteur ne se charge qu'a la demande : aucune requete vers un
+   autre domaine n'a lieu tant que l'agent ne l'a pas decide. */
+$('btn-ouvrir-extracteur').onclick = function () {
+  var z = $('cadre-extracteur');
+  if (z.firstChild) {
+    z.innerHTML = '';
+    $('btn-ouvrir-extracteur').textContent = 'Ouvrir l’extracteur ici';
+    return;
+  }
+  var f = document.createElement('iframe');
+  f.src = 'https://deep-pdf-extractor.replit.app/';
+  f.title = 'PDF Extractor';
+  f.setAttribute('loading', 'lazy');
+  f.setAttribute('referrerpolicy', 'no-referrer');
+  z.appendChild(f);
+  $('btn-ouvrir-extracteur').textContent = 'Refermer l’extracteur';
+};
 
 $('btn-csv').onclick = function () { $('in-csv').click(); };
 $('btn-susi').onclick = function () { $('in-susi').click(); };
