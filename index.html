@@ -38,6 +38,15 @@
 
   --sur-tampon: #FFFFFF;
   --r: 3px;
+
+  /* Une seule echelle d'espacement, pour que toutes les sections respirent
+     pareil. La gouttiere suit la largeur de l'ecran : serree sur un telephone,
+     genereuse sur un grand moniteur. */
+  --marge:   clamp(14px, 2.6vw, 46px);
+  --pile:    clamp(24px, 2.4vw, 38px);
+  --interne: clamp(13px, 1.1vw, 18px);
+  --gap:     clamp(10px, 1vw, 16px);
+  --mesure:  74ch;
   --ombre: 0 1px 2px rgba(20, 26, 28, .06), 0 6px 18px -10px rgba(20, 26, 28, .18);
 }
 
@@ -96,51 +105,57 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-.enveloppe { max-width: 1180px; margin: 0 auto; padding: 0 20px 72px; }
+.enveloppe { width: 100%; margin: 0; padding: 0 var(--marge) clamp(40px, 6vh, 80px); }
 
 /* --- Bandeau : le talon du bordereau ------------------------------------- */
 .bandeau { position: relative; overflow: hidden; border-bottom: 1px solid var(--filet); background: var(--carte); }
 #guilloche { position: absolute; inset: 0; width: 100%; height: 100%; opacity: .5; pointer-events: none; }
-.bandeau-fond { position: relative; max-width: 1180px; margin: 0 auto; padding: 26px 20px 22px;
-  display: flex; flex-wrap: wrap; gap: 18px; align-items: flex-end; justify-content: space-between; }
-.titre-bloc { max-width: 60ch; }
+.bandeau-fond { position: relative; width: 100%; padding: clamp(18px, 2.4vw, 30px) var(--marge)
+  clamp(16px, 2vw, 24px);
+  display: flex; flex-wrap: wrap; gap: var(--gap); align-items: flex-end;
+  justify-content: space-between; }
+.titre-bloc { max-width: 46ch; }
 .eyebrow { font: 600 11px/1.2 var(--mono); letter-spacing: .16em; text-transform: uppercase;
   color: var(--tampon); margin: 0 0 8px; }
 h1 { margin: 0 0 6px; font-size: clamp(22px, 3.2vw, 30px); font-weight: 650;
   letter-spacing: -.02em; text-wrap: balance; }
-.chapeau { margin: 0; color: var(--encre-douce); font-size: 14.5px; max-width: 62ch; }
-
-.cachet { flex: 0 0 auto; border: 1.5px solid var(--tampon); color: var(--tampon);
-  border-radius: var(--r); padding: 8px 12px; font: 600 10.5px/1.35 var(--mono);
-  letter-spacing: .1em; text-transform: uppercase; text-align: center; transform: rotate(-1.2deg);
-  background: var(--tampon-pale); }
-.cachet b { display: block; font-size: 12px; letter-spacing: .04em; }
 
 /* --- Dépôt des fichiers -------------------------------------------------- */
-.section { margin-top: 30px; }
+.section { margin-top: var(--pile); }
 .section > h2 { margin: 0 0 4px; font-size: 12px; font-weight: 600; font-family: var(--mono);
   letter-spacing: .14em; text-transform: uppercase; color: var(--encre-tenue); }
-.section > .aide { margin: 0 0 14px; color: var(--encre-douce); font-size: 14px; max-width: 74ch; }
+.section > .aide { margin: 0 0 var(--gap); color: var(--encre-douce); font-size: 14px;
+  max-width: var(--mesure); }
 
 /* L'atelier : l'extracteur a gauche, les depots a droite. Le sens de lecture
-   suit le sens du travail. */
-.atelier { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(300px, 1fr);
-  gap: 14px; align-items: start; }
-.depots-colonne { display: flex; flex-direction: column; gap: 14px; }
-@media (max-width: 900px) { .atelier { grid-template-columns: 1fr; } }
+   suit le sens du travail. L'extracteur recoit la part du lion — c'est la ou
+   l'agent passe le plus de temps ; les depots n'ont besoin que de leur largeur
+   utile, fixee en pixels pour ne pas se distendre sur un grand ecran. */
+.atelier { display: grid; grid-template-columns: minmax(0, 1fr) clamp(300px, 26vw, 430px);
+  gap: var(--gap); align-items: start; }
+.depots-colonne { display: flex; flex-direction: column; gap: var(--gap); }
 
 .extracteur::before { background: var(--tampon); }
-.avertissement-cadre { margin: 0; font-size: 12.5px; color: var(--ocre);
-  background: var(--ocre-pale); border-radius: var(--r); padding: 7px 9px; }
-.cadre-extracteur:empty { display: none; }
-.cadre-extracteur { margin-top: 4px; border: 1px solid var(--filet-fort);
-  border-radius: var(--r); overflow: hidden; background: var(--carte-creux); }
-.cadre-extracteur iframe { display: block; width: 100%; height: 620px; border: 0; }
+/* Dans les cartes de depot, la rangee de boutons est plaquee en bas ; ici le
+   cadre la suit, donc elle reste a sa place dans le flux. */
+.extracteur .rangee { margin-top: 0; }
+.cadre-extracteur { border: 1px solid var(--filet-fort); border-radius: var(--r);
+  overflow: hidden; background: var(--carte-creux); }
+/* Le cadre remplit la hauteur utile de l'ecran, sans jamais depasser ce qui
+   tient dans une fenetre : l'agent ne doit pas avoir a faire defiler la page
+   pour voir le bas de l'extracteur. */
+.cadre-extracteur iframe { display: block; width: 100%; border: 0;
+  height: clamp(520px, 76vh, 1080px); }
 a.bouton { text-decoration: none; display: inline-block; }
 
+@media (max-width: 1000px) {
+  .atelier { grid-template-columns: 1fr; }
+  .cadre-extracteur iframe { height: clamp(460px, 66vh, 820px); }
+}
+
 .fente { position: relative; background: var(--carte); border: 1px solid var(--filet);
-  border-radius: var(--r); padding: 16px 16px 14px; display: flex; flex-direction: column; gap: 10px;
-  transition: border-color .15s, background .15s; }
+  border-radius: var(--r); padding: var(--interne); display: flex; flex-direction: column;
+  gap: 10px; transition: border-color .15s, background .15s; }
 .fente::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px;
   background: var(--filet-fort); border-radius: var(--r) 0 0 var(--r); }
 .fente.pleine::before { background: var(--vert); }
@@ -169,9 +184,10 @@ button[disabled]:hover { border-color: var(--filet-fort); color: var(--encre); }
 .depots .ko { color: var(--rouge); }
 
 /* --- Tuiles de synthèse -------------------------------------------------- */
-.tuiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.tuiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(178px, 1fr));
+  gap: var(--gap); }
 .tuile { background: var(--carte); border: 1px solid var(--filet); border-radius: var(--r);
-  padding: 13px 14px; display: flex; flex-direction: column; gap: 3px; }
+  padding: var(--interne); display: flex; flex-direction: column; gap: 3px; }
 .tuile .k { font: 600 10.5px var(--mono); letter-spacing: .1em; text-transform: uppercase;
   color: var(--encre-tenue); }
 .tuile .v { font: 650 26px/1.05 var(--mono); font-variant-numeric: tabular-nums;
@@ -183,8 +199,9 @@ button[disabled]:hover { border-color: var(--filet-fort); color: var(--encre); }
 .tuile.bien .v, .tuile.bien .k { color: var(--vert); }
 
 /* --- Couverture : ce que les totaux valent vraiment ---------------------- */
-.couverture { margin-top: 10px; border: 1px solid var(--filet); border-left: 3px solid var(--filet-fort);
-  border-radius: var(--r); background: var(--carte); padding: 12px 14px; }
+.couverture { margin-top: var(--gap); border: 1px solid var(--filet);
+  border-left: 3px solid var(--filet-fort); border-radius: var(--r); background: var(--carte);
+  padding: var(--interne); }
 .couverture.incomplet { border-left-color: var(--ocre); background: var(--ocre-pale); }
 .couverture.complet { border-left-color: var(--vert); background: var(--vert-pale); }
 .titre-couv { margin: 0 0 5px; font: 600 12px var(--mono); letter-spacing: .03em;
@@ -195,14 +212,14 @@ button[disabled]:hover { border-color: var(--filet-fort); color: var(--encre); }
 
 
 /* --- Le pont entre les deux totaux -------------------------------------- */
-.pont { margin-top: 12px; border: 1px solid var(--filet); border-radius: var(--r);
+.pont { margin-top: var(--gap); border: 1px solid var(--filet); border-radius: var(--r);
   background: var(--carte); overflow: hidden; }
-.chapeau-pont { padding: 12px 14px 10px; border-bottom: 1px solid var(--filet); }
+.chapeau-pont { padding: var(--interne); border-bottom: 1px solid var(--filet); }
 .chapeau-pont h3 { margin: 0 0 3px; font-size: 14.5px; font-weight: 650; }
 .chapeau-pont p { margin: 0; font-size: 13.5px; color: var(--encre-douce); max-width: 82ch; }
 
-.rang { display: grid; grid-template-columns: minmax(0, 1fr) auto 132px;
-  gap: 10px; align-items: baseline; padding: 9px 14px; }
+.rang { display: grid; grid-template-columns: minmax(0, 1fr) auto 136px;
+  gap: var(--gap); align-items: baseline; padding: 9px var(--interne); }
 .rang .quoi3 { min-width: 0; }
 .rang .quoi3 b { font-weight: 650; }
 .rang .quoi3 small { display: block; color: var(--encre-tenue); font-size: 12.5px; }
@@ -223,7 +240,7 @@ details.poste > summary .rang:hover { background: var(--carte-creux); }
 details.poste[open] > summary .rang { background: var(--carte-creux); }
 .flecheur::before { content: "\25B8  "; color: var(--tampon); }
 details.poste[open] .flecheur::before { content: "\25BE  "; }
-.entrees { list-style: none; margin: 0; padding: 2px 14px 11px 30px;
+.entrees { list-style: none; margin: 0; padding: 2px var(--interne) 11px 32px;
   display: flex; flex-direction: column; gap: 3px; }
 .entrees li { display: grid; grid-template-columns: minmax(0, 1fr) 116px; gap: 10px;
   font-size: 13px; align-items: baseline; }
@@ -238,15 +255,15 @@ details.poste[open] .flecheur::before { content: "\25BE  "; }
 .entrees .appuye { font-weight: 650; }
 details.poste.saillant > summary .rang .quoi3 b { color: var(--rouge); }
 details.poste.saillant { border-left: 3px solid var(--rouge); }
-.aucun-oubli { padding: 9px 14px; font-size: 13px; color: var(--vert);
+.aucun-oubli { padding: 9px var(--interne); font-size: 13px; color: var(--vert);
   background: var(--vert-pale); border-top: 1px solid var(--filet); }
 
-.controle-pont { padding: 9px 14px; font: 11.5px var(--mono); letter-spacing: .03em; }
+.controle-pont { padding: 9px var(--interne); font: 11.5px var(--mono); letter-spacing: .03em; }
 .controle-pont.ok { color: var(--vert); background: var(--vert-pale); }
 .controle-pont.ko { color: var(--rouge); background: var(--rouge-pale); }
 
 /* --- Filtres ------------------------------------------------------------- */
-.barre { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+.barre { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: var(--gap); }
 .puce { font: 600 11.5px var(--mono); letter-spacing: .06em; text-transform: uppercase;
   border: 1px solid var(--filet-fort); background: var(--carte); color: var(--encre-douce);
   border-radius: 999px; padding: 5px 11px; cursor: pointer; }
@@ -269,8 +286,8 @@ details.constat.g-AVERIFIER    { border-left-color: var(--bleu); }
 details.constat.g-AREEXTRAIRE  { border-left-color: var(--ocre); }
 details.constat.g-CONFORME     { border-left-color: var(--vert); }
 
-summary { cursor: pointer; padding: 11px 14px; display: grid; gap: 4px 14px;
-  grid-template-columns: 116px minmax(0, 1fr) auto; align-items: baseline; }
+summary { cursor: pointer; padding: 11px var(--interne); display: grid; gap: 4px var(--gap);
+  grid-template-columns: 124px minmax(0, 1fr) auto; align-items: baseline; }
 summary::-webkit-details-marker { display: none; }
 summary::marker { content: ""; }
 
@@ -293,16 +310,17 @@ summary::marker { content: ""; }
 .mouvement .vers { color: var(--rouge); }
 .mouvement .plat { color: var(--encre-douce); }
 
-.corps { padding: 0 14px 14px; border-top: 1px dashed var(--filet); margin-top: 2px; }
+.corps { padding: 0 var(--interne) var(--interne); border-top: 1px dashed var(--filet);
+  margin-top: 2px; }
 .corps .explique { margin: 12px 0 0; }
 .corps .explique p { margin: 0 0 6px; }
 .corps .explique .titre-mini { font: 600 10.5px var(--mono); letter-spacing: .1em;
   text-transform: uppercase; color: var(--encre-tenue); margin-bottom: 3px; }
 
-.confront { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px;
-  margin-top: 12px; }
+.confront { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: var(--gap); margin-top: var(--gap); }
 .colonne { background: var(--carte-creux); border: 1px solid var(--filet); border-radius: var(--r);
-  padding: 10px 11px; }
+  padding: var(--interne); }
 .colonne h4 { margin: 0 0 7px; font: 600 10.5px var(--mono); letter-spacing: .1em;
   text-transform: uppercase; color: var(--tampon); }
 .colonne dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; font-size: 13px; }
@@ -326,7 +344,7 @@ summary::marker { content: ""; }
 
 .aide-export { margin: 0 0 12px; font-size: 12.5px; color: var(--encre-tenue); }
 
-.rien { text-align: center; padding: 44px 20px; color: var(--encre-douce);
+.rien { text-align: center; padding: clamp(28px, 5vh, 52px) var(--interne); color: var(--encre-douce);
   border: 1px dashed var(--filet-fort); border-radius: var(--r); background: var(--carte); }
 
 /* --- Méthode ------------------------------------------------------------- */
@@ -338,9 +356,11 @@ summary::marker { content: ""; }
 .methode code { font-family: var(--mono); font-size: 12.5px; background: var(--gris-pale);
   padding: 1px 4px; border-radius: 2px; }
 
-footer { margin-top: 44px; padding-top: 16px; border-top: 1px solid var(--filet);
-  color: var(--encre-tenue); font-size: 12.5px; display: flex; gap: 14px; flex-wrap: wrap; }
+footer { margin-top: var(--pile); padding-top: var(--interne);
+  border-top: 1px solid var(--filet); color: var(--encre-tenue); font-size: 12.5px;
+  display: flex; gap: var(--gap); flex-wrap: wrap; align-items: baseline; }
 footer a { color: var(--tampon); }
+footer .mention { max-width: 62ch; }
 
 .avis { border: 1px solid var(--rouge); background: var(--rouge-pale); color: var(--rouge);
   border-radius: var(--r); padding: 11px 13px; font-size: 13.5px; margin-top: 12px; }
@@ -359,11 +379,7 @@ footer a { color: var(--tampon); }
     <div class="titre-bloc">
       <p class="eyebrow">Contrôle des remises de chèques</p>
       <h1>Bons de commande: Chèques et saisie SUSI</h1>
-      <p class="chapeau">Déposez l'extraction du PDF et les exports SUSI du même lot. Le contrôle
-        relit la somme écrite en toutes lettres sur chaque chèque, la rapproche du bon de commande
-        et de la saisie, puis propose le montant corrigé.</p>
     </div>
-    <p class="cachet">Comparaison locale<b>Vos fichiers restent</b>dans le navigateur</p>
   </div>
 </header>
 
@@ -383,15 +399,14 @@ footer a { color: var(--tampon); }
         <p class="quoi">Transforme le PDF des bons de commande et des chèques en un
           fichier <code>.csv</code>, une ligne par page. C'est la pièce à déposer ensuite
           juste à droite.</p>
-        <p class="avertissement-cadre">Le PDF est envoyé à votre extracteur pour y être
-          lu. Le cadre ne se charge qu'après votre clic — rien ne part avant.</p>
         <div class="rangee">
-          <button type="button" class="principal" id="btn-ouvrir-extracteur">Ouvrir l'extracteur ici</button>
-          <a class="bouton" id="lien-extracteur"
-             href="https://deep-pdf-extractor.replit.app/" target="_blank"
+          <a class="bouton" href="https://deep-pdf-extractor.replit.app/" target="_blank"
              rel="noopener noreferrer">Ouvrir dans un onglet</a>
         </div>
-        <div class="cadre-extracteur" id="cadre-extracteur"></div>
+        <div class="cadre-extracteur">
+          <iframe src="https://deep-pdf-extractor.replit.app/" title="PDF Extractor"
+                  referrerpolicy="no-referrer"></iframe>
+        </div>
       </div>
 
       <!-- Droite : les deux dépôts -->
@@ -455,6 +470,8 @@ footer a { color: var(--tampon); }
 
   <footer>
     <span>AFM</span>
+    <span class="mention">Comparaison, contrôle et export restent dans le navigateur.
+      Le PDF, lui, est lu par l’extracteur.</span>
     <span class="espaceur"></span>
     <span>AFM<code>AA</code></span>
   </footer>
@@ -974,24 +991,6 @@ function rendre() {
 }
 
 /* --- Actions ------------------------------------------------------------- */
-
-/* Le cadre de l'extracteur ne se charge qu'a la demande : aucune requete vers un
-   autre domaine n'a lieu tant que l'agent ne l'a pas decide. */
-$('btn-ouvrir-extracteur').onclick = function () {
-  var z = $('cadre-extracteur');
-  if (z.firstChild) {
-    z.innerHTML = '';
-    $('btn-ouvrir-extracteur').textContent = 'Ouvrir l’extracteur ici';
-    return;
-  }
-  var f = document.createElement('iframe');
-  f.src = 'https://deep-pdf-extractor.replit.app/';
-  f.title = 'PDF Extractor';
-  f.setAttribute('loading', 'lazy');
-  f.setAttribute('referrerpolicy', 'no-referrer');
-  z.appendChild(f);
-  $('btn-ouvrir-extracteur').textContent = 'Refermer l’extracteur';
-};
 
 $('btn-csv').onclick = function () { $('in-csv').click(); };
 $('btn-susi').onclick = function () { $('in-susi').click(); };
