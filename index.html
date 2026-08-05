@@ -258,6 +258,10 @@ details.poste[open] .flecheur::before { content: "\25BE  "; }
 
 .entrees .m.ni { color: var(--ocre); font-size: 11.5px; }
 .entrees .appuye { font-weight: 650; }
+/* La provenance d'un nom qui ne vient pas du bon de commande : dite, mais en
+   retrait — c'est une precaution, pas une alerte. */
+.origine-nom { margin-left: 8px; font: 10.5px var(--mono); letter-spacing: .04em;
+  color: var(--ocre); white-space: nowrap; }
 details.poste.saillant > summary .rang .quoi3 b { color: var(--rouge); }
 details.poste.saillant { border-left: 3px solid var(--rouge); }
 .aucun-oubli { padding: 9px var(--interne); font-size: 13px; color: var(--vert);
@@ -719,6 +723,10 @@ function rendrePont(p) {
       var nom = texte(document.createElement('span'), e.client);
       if (po.cle === 'oublie') nom.className = 'appuye';
       n.appendChild(nom);
+      if (e.nomSource && e.nomSource !== 'bon de commande') {
+        n.appendChild(texte(document.createElement('span'),
+          'nom lu sur le ' + e.nomSource)).className = 'origine-nom';
+      }
       n.appendChild(texte(document.createElement('small'), e.detail));
       li.appendChild(n);
       var m = texte(document.createElement('span'), e.sansMontant
@@ -901,6 +909,13 @@ function rendreConstat(c) {
   mid.className = 'entete-constat';
   var qui = texte(document.createElement('div'), c.client || 'Extraction du PDF');
   qui.className = 'qui';
+  /* Le nom vient normalement du bon de commande, seul complet et exact. Quand il
+     vient d'ailleurs, on le dit : sinon un « M OU MME GERARD CYMERMAN » au milieu
+     de « Monsieur Rene BRISSON » reste inexplicable. */
+  if (c.clientSource && c.clientSource !== 'bon de commande') {
+    qui.appendChild(texte(document.createElement('span'),
+      'nom lu sur le ' + c.clientSource)).className = 'origine-nom';
+  }
   mid.appendChild(qui);
   mid.appendChild(texte(document.createElement('div'), c.type)).className = 'quoi2';
   var loc = [];
@@ -978,6 +993,7 @@ function rendreConstat(c) {
   ]));
   conf.appendChild(colonne('Saisie SUSI', [
     ['Nom dans SUSI', c.clientSusi],
+    ['Nom du bon de commande', c.clientBDC],
     ['Lot', c.lot],
     ['Montant saisi', c.susiNet == null ? '' : eur(c.susiNet),
       c.correction != null ? 'faux' : ''],

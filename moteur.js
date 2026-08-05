@@ -870,19 +870,35 @@
       var concord = booleen(champ(l, ['montant_concordance', 'concordance',
         'amount_match', 'montants_concordent']));
 
-      /* Un bon de commande porte parfois lui aussi son total en lettres : ce
-         n'est donc pas un indice de cheque. Les indices decisifs sont d'un cote
-         le numero de client et les articles, de l'autre le numero de cheque et
-         les coordonnees bancaires. */
-      var indicesBDC = !!(noClient || noCommande || produits
+      /* CLASSEMENT DE LA PAGE. Chaque camp est defini par ce qui n'existe QUE de
+         son cote, et le numero de client n'arbitre plus : selon les versions,
+         l'extracteur le lit sur l'une ou l'autre page, et s'y fier faisait passer
+         un cheque pour un bon de commande — la paire se defaisait, et le « nom du
+         bon de commande » affiche etait en realite celui du cheque.
+
+         Ce qui n'existe QUE sur un bon de commande : des articles, un numero de
+         commande, un code avantage, un montant d'articles, des frais d'envoi. */
+      var indicesBDC = !!(noCommande || produits
         || champ(l, ['code_avantage']) || champ(l, ['montant_articles'])
         || champ(l, ['frais_envoi']));
-      var indicesCheque = !!(noCheque || champ(l, ['account_number'])
-        || champ(l, ['branch_code']) || champ(l, ['bank_name']));
+      /* Ce qui n'existe QUE sur un cheque : son numero, une somme en toutes
+         lettres, une case en chiffres, un compte, un code guichet. */
+      var indicesCheque = !!(noCheque || sommeLettres || mtCase
+        || champ(l, ['account_number']) || champ(l, ['branch_code']));
       var estBDC, estCheque;
-      if (indicesBDC) { estBDC = true; estCheque = false; }
-      else if (indicesCheque || sommeLettres) { estCheque = true; estBDC = false; }
-      else {
+      if (indicesBDC && !indicesCheque) { estBDC = true; estCheque = false; }
+      else if (indicesCheque && !indicesBDC) { estCheque = true; estBDC = false; }
+      else if (indicesBDC && indicesCheque) {
+        /* Les deux jeux d'indices : les articles l'emportent, un cheque n'en a
+           jamais. */
+        estBDC = !!(produits || noCommande || champ(l, ['montant_articles']));
+        estCheque = !estBDC;
+      } else if (champ(l, ['bank_name'])) { estCheque = true; estBDC = false; }
+      else if (noClient) {
+        /* Le numero de client n'arbitre qu'a defaut de tout le reste : selon les
+           versions, l'extracteur le lit sur l'une ou l'autre page. */
+        estBDC = true; estCheque = false;
+      } else {
         estCheque = /cheque|check/.test(typeBrut);
         estBDC = /commande|order|purchase/.test(typeBrut);
       }
@@ -958,6 +974,9 @@
       pr.nomBDC = (pr.bdc && pr.bdc.nomClient) || '';
       pr.nomCheque = (pr.cheque && pr.cheque.nomRetenu) || '';
       pr.nom = pr.nomBDC || pr.nomCheque;
+      /* D'ou vient le nom affiche : la question se pose des qu'un nom detonne au
+         milieu des autres, et une reponse doit etre disponible sans enqueter. */
+      pr.nomSource = pr.nomBDC ? 'bon de commande' : (pr.nomCheque ? 'chèque' : '');
       pr.motsNom = ensembleNom(
         ((pr.bdc && pr.bdc.nomClient) || '') + ' ' + ((pr.cheque && pr.cheque.nomRetenu) || ''));
       pr.montantCheque = pr.cheque ? pr.cheque.montant : null;
@@ -1186,6 +1205,7 @@
              ligne dans le fichier d'origine. */
           client: p.nomBDC || s.nom || p.nomCheque,
           clientBDC: p.nomBDC, clientSusi: s.nom, clientCheque: p.nomCheque,
+          clientSource: p.nomBDC ? 'bon de commande' : (s.nom ? 'SUSI' : 'chèque'),
           lot: s.lot, source: s.source, ligneSusi: s.ligneFeuille,
           pages: p.pages.join(' / '),
           pageCheque: p.pageCheque, pageBDC: p.pageBDC,
@@ -1210,6 +1230,7 @@
         gravite: 'NON SAISI', type: 'Paiement non saisi dans SUSI',
         client: p.nomBDC || p.nomCheque || '(nom non lu)',
         clientBDC: p.nomBDC, clientSusi: '', clientCheque: p.nomCheque,
+        clientSource: p.nomSource,
         lot: '', source: '', ligneSusi: '',
         pages: p.pages.join(' / '),
         pageCheque: p.pageCheque, pageBDC: p.pageBDC,
@@ -1238,6 +1259,7 @@
         gravite: annule ? 'CONFORME' : 'A VERIFIER',
         type: annule ? 'Paiement annulé' : 'Saisie sans bon de commande',
         client: s.nom, clientBDC: '', clientSusi: s.nom, clientCheque: '',
+        clientSource: 'SUSI',
         lot: s.lot, source: s.source, ligneSusi: s.ligneFeuille,
         pages: '', pageCheque: null, pageBDC: null,
         noCommande: '', numClient: s.idClient,
@@ -1259,7 +1281,7 @@
       var pagesKO = extraction.erreurs.map(function (p) { return p.page; });
       constats.push({
         gravite: 'A REEXTRAIRE', type: 'Extraction incomplète',
-        client: '', clientBDC: '', clientSusi: '', clientCheque: '',
+        client: '', clientBDC: '', clientSusi: '', clientCheque: '', clientSource: '',
         lot: '', source: '', ligneSusi: '',
         pages: resumerPages(pagesKO), pageCheque: null, pageBDC: null,
         noCommande: '', numClient: '',
@@ -1356,6 +1378,7 @@
       if (v == null) {
         postes.illisible.entrees.push({
           client: p.nomBDC || s.nom, nomSusi: s.nom, montant: s.net || 0,
+          nomSource: p.nomBDC ? 'bon de commande' : 'SUSI',
           pageCheque: p.pageCheque, pageBDC: p.pageBDC,
           detail: 'SUSI ' + eur(s.net) + ' €, montant du chèque non extrait'
             + (p.pages.length ? ' (pages ' + p.pages.join(' / ') + ')' : '')
@@ -1366,6 +1389,7 @@
       if (cts(d) !== 0) {
         postes.malSaisi.entrees.push({
           client: p.nomBDC || s.nom, nomSusi: s.nom, montant: d,
+          nomSource: p.nomBDC ? 'bon de commande' : 'SUSI',
           pageCheque: p.pageCheque, pageBDC: p.pageBDC,
           detail: 'chèque ' + eur(v) + ' €, SUSI ' + eur(s.net) + ' €'
             + (p.pageCheque != null ? ' — chèque page ' + p.pageCheque : '')
@@ -1384,19 +1408,29 @@
       if (p.pages.length) ou.push('pages ' + p.pages.join(' / '));
       if (p.numClient) ou.push('n° client ' + p.numClient);
       if (p.bdc && p.bdc.noCommande) ou.push('commande ' + p.bdc.noCommande);
+      /* « cheque de X EUR » etait ecrit meme quand le montant venait du total du
+         bon de commande : on nomme desormais la source du montant comme celle du
+         nom. */
+      var libelleMontant = v == null ? 'aucun montant en chiffres extrait'
+        : (p.montantCheque != null ? 'chèque de ' + eur(v) + ' €'
+                                   : 'bon de commande de ' + eur(v) + ' €');
       postes.oublie.entrees.push({
         client: p.nomBDC || p.nomCheque || '(nom non lu)', nomSusi: '',
+        nomSource: p.nomSource,
         montant: v != null ? -v : 0,
         sansMontant: v == null,
         pageCheque: p.pageCheque, pageBDC: p.pageBDC,
-        detail: (v != null ? 'chèque de ' + eur(v) + ' €' : 'aucun montant en chiffres extrait')
+        detail: libelleMontant
           + (ou.length ? ' — ' + ou.join(', ') : '')
+          + (p.nomSource === 'chèque'
+             ? ' — nom lu sur le chèque : le bon de commande n’a pas livré de nom'
+             : '')
       });
     });
 
     rappro.susiSeuls.forEach(function (s) {
       postes.sansBDC.entrees.push({
-        client: s.nom, nomSusi: s.nom, montant: s.net || 0,
+        client: s.nom, nomSusi: s.nom, montant: s.net || 0, nomSource: 'SUSI',
         pageCheque: null, pageBDC: null,
         detail: 'SUSI ' + eur(s.net) + ' €, lot ' + (s.lot || '?')
           + (s.annulation && Math.abs(s.annulation) >= 0.005
@@ -1494,6 +1528,7 @@
   var COLONNES_EXPORT = [
     ['gravite', 'Gravité'], ['type', 'Problème rencontré'],
     ['client', 'Client — nom complet (bon de commande)'],
+    ['clientSource', 'Origine du nom'],
     ['clientSusi', 'Nom client dans SUSI'],
     ['lot', 'Lot SUSI'], ['ligneSusi', 'Ligne SUSI'], ['source', 'Fichier SUSI'],
     ['pageCheque', 'Page PDF — chèque'], ['pageBDC', 'Page PDF — bon de commande'],
@@ -2188,19 +2223,19 @@
 
     /* --- 3. Clients non saisis : la liste que l'agent traite --- */
     var oublie = po.postes.filter(function (x) { return x.cle === 'oublie'; })[0];
-    var nonSaisis = [['Client — nom complet (bon de commande)', 'Montant du chèque (€)',
-                      'Page PDF — chèque', 'Page PDF — bon de commande',
+    var nonSaisis = [['Client — nom complet (bon de commande)', 'Origine du nom',
+                      'Montant (€)', 'Page PDF — chèque', 'Page PDF — bon de commande',
                       'Où le trouver dans le PDF']
       .map(function (t) { return cel(t, true); })];
     if (oublie) {
       oublie.entrees.forEach(function (e) {
-        nonSaisis.push([cel(e.client),
+        nonSaisis.push([cel(e.client), cel(e.nomSource || ''),
                         e.sansMontant ? cel('à chiffrer') : cel(Math.abs(e.montant)),
                         ce(e.pageCheque, ''), ce(e.pageBDC, ''),
                         cel(e.detail)]);
       });
     } else {
-      nonSaisis.push([cel('Aucun'), cel(''), cel(''), cel(''),
+      nonSaisis.push([cel('Aucun'), cel(''), cel(''), cel(''), cel(''),
                       cel('chaque bon de commande extrait a trouvé sa ligne de paiement')]);
     }
 
