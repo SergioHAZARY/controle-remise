@@ -976,8 +976,14 @@
       pr.nom = pr.nomBDC || pr.nomCheque;
       /* `pr.nom` sert au rapprochement et aux messages internes ; le nom AFFICHE
          passe par nomClient(), qui n'accepte jamais celui du cheque. */
-      pr.motsNom = ensembleNom(
-        ((pr.bdc && pr.bdc.nomClient) || '') + ' ' + ((pr.cheque && pr.cheque.nomRetenu) || ''));
+      /* Deux ensembles de mots, et la distinction compte :
+           motsIdentite  ceux du BON DE COMMANDE — le client, quand il est connu
+           motsNom       l'union avec ceux du cheque — le titulaire du compte,
+                         souvent de la meme famille, parfois d'une autre
+         Le rapprochement s'appuie sur l'identite ; l'union ne sert qu'en dernier
+         recours, faute de mieux. */
+      pr.motsIdentite = ensembleNom(pr.nomBDC || pr.nomCheque);
+      pr.motsNom = ensembleNom(pr.nomBDC + ' ' + pr.nomCheque);
       pr.montantCheque = pr.cheque ? pr.cheque.montant : null;
       pr.montantCase = pr.cheque ? pr.cheque.montantCase : null;
       pr.montantVerifie = pr.cheque ? pr.cheque.montantVerifie : null;
@@ -1032,16 +1038,24 @@
       var m = motsNom(nomSusi);
       return m.length ? m[0] : '';
     }
-    function memeFamille(paire, ligne) {
+    /* On cherche le patronyme SUSI parmi les mots de l'IDENTITE — ceux du bon de
+       commande. Se fier au nom du cheque ferait rapprocher un « ZOLTANESCU » d'une
+       « BERTRAND ANNIE » parce que le compte est au nom de M. BERTRAND. */
+    function memeFamille(paire, ligne, mots) {
+      var ens = mots || paire.motsIdentite;
       var fam = patronyme(ligne.nom);
       if (!fam) return false;
-      if (paire.motsNom[fam]) return true;
+      if (ens[fam]) return true;
       /* SUSI tronque les noms longs a une largeur de colonne fixe, si bien qu'un
          prenom compose y arrive coupe en plein milieu. On accepte donc qu'un mot
          soit le prefixe de l'autre, dans un sens comme dans l'autre. */
-      return Object.keys(paire.motsNom).some(function (m) {
-        return m.length >= 4 && fam.length >= 4
-          && (m.indexOf(fam) === 0 || fam.indexOf(m) === 0);
+      /* SUSI COUPE les noms trop longs : son patronyme peut donc etre le DEBUT
+         d'un mot du bon de commande, jamais l'inverse. Accepter l'autre sens
+         laissait « Marc » se prefixer a « MARCHAND ». Cinq lettres au minimum :
+         en deca, la coincidence est plus probable que la troncature. */
+      if (fam.length < 5) return false;
+      return Object.keys(ens).some(function (m) {
+        return m.length > fam.length && m.indexOf(fam) === 0;
       });
     }
     function montantConcorde(paire, ligne) {
@@ -1057,6 +1071,11 @@
       function (p, l) { return memeId(p, l); },
       function (p, l) { return memeFamille(p, l) && montantConcorde(p, l); },
       function (p, l) { return memeFamille(p, l); },
+      /* Ici seulement le nom du TITULAIRE DU COMPTE entre en jeu, et jamais seul :
+         il faut que le montant concorde. Sans cette exigence, un cheque au nom de
+         M. BERTRAND rapprochait M. ZOLTANESCU d'une « BERTRAND ANNIE » a 691 EUR
+         d'ecart. */
+      function (p, l) { return memeFamille(p, l, p.motsNom) && montantConcorde(p, l); },
       function (p, l) { return montantConcorde(p, l) && communs(p.motsNom, l.motsNom).length > 0; },
       function (p, l) { return montantConcorde(p, l); }
     ];
@@ -1200,8 +1219,10 @@
           solution: 'Un chiffre a été mal lu d\'un côté ou de l\'autre : vérifier sur le bon de commande.'
         });
       }
-      var enCommun = communs(p.motsNom, s.motsNom);
-      if (!enCommun.length && Object.keys(p.motsNom).length) {
+      /* La divergence se juge sur l'identite du bon de commande : c'est elle qui
+         doit correspondre a SUSI. */
+      var enCommun = communs(p.motsIdentite, s.motsNom);
+      if (!enCommun.length && Object.keys(p.motsIdentite).length) {
         anomalies.push({
           gravite: 'A VERIFIER', type: 'Nom divergent',
           /* On nomme la source du nom compare : ecrire « bon de commande » alors
@@ -1924,9 +1945,10 @@
        qui est-ce, que dit le cheque en chiffres, que dit-il en lettres, les deux
        s'accordent-ils, qu'avait SUSI, de combien, pourquoi. */
     var C = { statut: nbSusi, pageCheque: nbSusi + 1, pageBDC: nbSusi + 2,
-      nomComplet: nbSusi + 3, caseChiffres: nbSusi + 4, lettresTexte: nbSusi + 5,
-      concordance: nbSusi + 6, avant: nbSusi + 7, ecart: nbSusi + 8, expl: nbSusi + 9 };
-    var largeur = nbSusi + 10;
+      nomComplet: nbSusi + 3, nomCheque: nbSusi + 4, caseChiffres: nbSusi + 5,
+      lettresTexte: nbSusi + 6, concordance: nbSusi + 7, avant: nbSusi + 8,
+      ecart: nbSusi + 9, expl: nbSusi + 10 };
+    var largeur = nbSusi + 11;
 
     var vide = function () {
       var l = [];
@@ -1990,6 +2012,8 @@
             l[C.pageBDC] = ce(lien.paire.pageBDC, couleur);
             /* SUSI tronque les noms longs ; le bon de commande ne les tronque pas. */
             if (lien.paire.nomBDC) pose(l, C.nomComplet, lien.paire.nomBDC, couleur);
+            /* Le titulaire du compte : une information, jamais le nom du client. */
+            if (lien.paire.nomCheque) pose(l, C.nomCheque, lien.paire.nomCheque, couleur);
             poserCheque(l, lien.paire, couleur);
           }
 
@@ -2043,6 +2067,7 @@
       l[C.pageCheque] = ce(pr.pageCheque, 'rouge');
       l[C.pageBDC] = ce(pr.pageBDC, 'rouge');
       pose(l, C.nomComplet, pr.nomBDC || '', 'rouge');
+      pose(l, C.nomCheque, pr.nomCheque || '', 'rouge');
       poserCheque(l, pr, 'rouge');
       pose(l, C.ecart, v != null ? cts(v) / 100 : '', 'rouge');
       pose(l, C.expl, 'Présent dans le PDF extrait'
@@ -2139,6 +2164,7 @@
     pose(eD, C.pageCheque, 'Page PDF — chèque', 'entete');
     pose(eD, C.pageBDC, 'Page PDF — bon de commande', 'entete');
     pose(eD, C.nomComplet, 'Nom complet (bon de commande)', 'entete');
+    pose(eD, C.nomCheque, 'Nom porté par le chèque (titulaire du compte)', 'entete');
     pose(eD, C.caseChiffres, 'Chèque — case en chiffres', 'entete');
     pose(eD, C.lettresTexte, 'Chèque — somme en toutes lettres', 'entete');
     pose(eD, C.concordance, 'Lettres = chiffres ?', 'entete');
