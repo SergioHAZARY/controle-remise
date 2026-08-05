@@ -180,9 +180,31 @@ Les lignes ajoutées vont en **fin de tableau**, jamais insérées au milieu : e
 n'existent pas dans l'original et ne doivent pas se faire passer pour des lignes
 d'origine.
 
-Quatre colonnes sont ajoutées **après** celles de SUSI — jamais au milieu, pour
-que les colonnes d'origine gardent leur place : `Statut correction`,
-`Montant SUSI d'origine`, `Écart (€)`, `Explication`.
+Six colonnes sont ajoutées **après** celles de SUSI — jamais au milieu, pour que
+les colonnes d'origine gardent leur place :
+
+| Colonne | Contenu |
+|---|---|
+| `Statut correction` | `CORRIGÉ` · `À SAISIR — absent de SUSI` · `SANS BON DE COMMANDE` |
+| **`Page PDF — chèque`** | **la page exacte du chèque dans le PDF** |
+| **`Page PDF — bon de commande`** | **la page exacte du bon de commande** |
+| `Montant SUSI d'origine` | ce que SUSI portait avant correction |
+| `Écart (€)` | de combien |
+| `Explication` | en une phrase |
+
+### Deux colonnes de page, et non une
+
+Un montant se contrôle sur la page du **chèque**, un nom ou un numéro de commande
+sur celle du **bon de commande**. « pages 41 / 42 » obligeait l'agent à ouvrir les
+deux ; « chèque 41, bon 42 » l'envoie directement au bon endroit.
+
+Les pages figurent aussi sur les lignes **conformes** : l'agent doit pouvoir
+vérifier n'importe quelle ligne, pas seulement celles qui clochent. Une ligne SUSI
+sans bon de commande rapproché reste vide — aucune page n'est inventée.
+
+Elles sortent en **nombres au format General** : « 41 » et non « 41,00 », et la
+colonne se trie. Les feuilles *Constats*, *Écart des totaux* et *Clients non
+saisis* les portent également.
 
 Trois lignes ferment le tableau :
 

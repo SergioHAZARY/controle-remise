@@ -664,8 +664,10 @@ function rendreBilan(b) {
     + 'lignes vertes pour les montants rectifiés, rouges pour les clients à saisir, '
     + 'et le total exact des montants corrigés. Suivent Constats ('
     + etat.resultat.constats.length + ' lignes), Écart des totaux, Clients non saisis '
-    + 'et Synthèse. Le CSV reprend le même tableau au format SUSI. Les deux emportent '
-    + 'tout le résultat, quel que soit le filtre affiché ici.');
+    + 'et Synthèse. Chaque ligne porte la page exacte du PDF — celle du chèque et '
+    + 'celle du bon de commande — pour aller vérifier directement à la source. '
+    + 'Le CSV reprend le même tableau au format SUSI. Les deux emportent tout le '
+    + 'résultat, quel que soit le filtre affiché ici.');
   $('bloc-bilan').hidden = false;
 }
 
@@ -900,7 +902,9 @@ function rendreConstat(c) {
   var loc = [];
   if (c.lot) loc.push('lot ' + c.lot);
   if (c.ligneSusi) loc.push('ligne SUSI ' + c.ligneSusi);
-  if (c.pages) loc.push('pages ' + c.pages);
+  if (c.pageCheque != null) loc.push('chèque p.' + c.pageCheque);
+  if (c.pageBDC != null) loc.push('bon de commande p.' + c.pageBDC);
+  if (c.pageCheque == null && c.pageBDC == null && c.pages) loc.push('pages ' + c.pages);
   if (c.noCommande) loc.push('cde ' + c.noCommande);
   if (loc.length) mid.appendChild(texte(document.createElement('div'), loc.join('  ·  '))).className = 'loc';
   som.appendChild(mid);
@@ -935,7 +939,8 @@ function rendreConstat(c) {
   var conf = document.createElement('div');
   conf.className = 'confront';
   var colCheque = colonne('Chèque', [
-    ['En chiffres', c.montantCheque == null ? '' : eur(c.montantCheque), 'retenu']
+    ['En chiffres', c.montantCheque == null ? '' : eur(c.montantCheque), 'retenu'],
+    ['Page du PDF', c.pageCheque == null ? '' : 'page ' + c.pageCheque, 'pivot']
   ]);
   /* La somme en lettres : affichee, en retrait, et marquee quand elle diverge. */
   var dlCheque = colCheque.querySelector('dl');
@@ -946,9 +951,9 @@ function rendreConstat(c) {
   conf.appendChild(colCheque);
   conf.appendChild(colonne('Bon de commande', [
     ['Total', c.totalBDC == null ? '' : eur(c.totalBDC), 'retenu'],
+    ['Page du PDF', c.pageBDC == null ? '' : 'page ' + c.pageBDC, 'pivot'],
     ['N° commande', c.noCommande],
-    ['N° client', c.numClient],
-    ['Pages du PDF', c.pages]
+    ['N° client', c.numClient]
   ]));
   conf.appendChild(colonne('Saisie SUSI', [
     ['Lot', c.lot],
