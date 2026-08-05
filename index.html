@@ -347,6 +347,8 @@ summary::marker { content: ""; }
 .colonne dd.indic { color: var(--encre-douce); }
 .colonne dd.indic .ecart-ind { margin-left: 7px; font-size: 10.5px; color: var(--ocre);
   letter-spacing: .04em; white-space: nowrap; }
+/* Quand le marqueur rassure au lieu d'alerter, il n'a rien a faire en ocre. */
+.colonne dd.indic .ecart-ind.calme { color: var(--encre-tenue); }
 .colonne dd.faux { color: var(--rouge); }
 .colonne dd.juste { color: var(--vert); }
 .colonne dd.vide { color: var(--encre-tenue); }
@@ -885,7 +887,11 @@ function indication(dl, cle, note, valeur, marque) {
     dd.className = 'indic';
     dd.appendChild(document.createTextNode(String(valeur)));
     if (marque) {
-      dd.appendChild(texte(document.createElement('span'), marque)).className = 'ecart-ind';
+      /* Un espace en dur : la marge CSS suffisait a l'ecran mais pas a la copie,
+         et « ne concordent pasà vérifier » se lisait mal. */
+      dd.appendChild(document.createTextNode(' '));
+      dd.appendChild(texte(document.createElement('span'), marque)).className =
+        'ecart-ind' + (/vérifier|≠/.test(marque) ? '' : ' calme');
     }
   }
   dl.appendChild(dd);
@@ -977,17 +983,31 @@ function rendreConstat(c) {
   /* La somme en lettres s'affiche DANS SON TEXTE — « Soixante quatre euros et
      87 cts » — parce que c'est cela que l'agent compare a l'image du cheque. Le
      nombre que nous en tirons passe en mention, avec le marqueur de divergence. */
+  /* eur() ajoute deja le symbole : le remettre donnait « lue 43,87 € € ». */
   indication(dlCheque, 'En lettres',
-             (c.montantLettres == null ? 'non lue' : 'lue ' + eur(c.montantLettres) + ' €')
+             (c.montantLettres == null ? 'non lue' : 'lue ' + eur(c.montantLettres))
                + ' — indication, hors calcul',
              c.sommeLettres || (c.montantLettres == null ? '' : eur(c.montantLettres)),
              c.lettresDivergentes ? '≠ chiffres' : '');
   /* Le recoupement fait par l'extracteur, qui voit l'image du cheque — un avis
      mieux informe que le notre, qui ne lit que du texte. */
   if (c.concordance !== null && c.concordance !== undefined) {
-    indication(dlCheque, 'Recoupement', 'lettres ⇄ case, par l’extracteur',
-               c.concordance ? 'concordent' : 'ne concordent pas',
-               c.concordance ? '' : 'à vérifier');
+    /* L'extracteur peut echouer a recouper une graphie abimee alors que notre
+       lecture la resout au meme montant que les chiffres. Ecrire « à vérifier »
+       dans ce cas contredirait un constat conforme. */
+    var lettresCollent = c.montantLettres != null && c.montantCheque != null
+      && AFM.memeMontant(c.montantLettres, c.montantCheque);
+    if (c.concordance) {
+      indication(dlCheque, 'Recoupement', 'lettres ⇄ case, par l’extracteur',
+                 'concordent', '');
+    } else if (lettresCollent) {
+      indication(dlCheque, 'Recoupement', 'lettres ⇄ case, par l’extracteur',
+                 'l’extracteur n’a pas recoupé cette écriture',
+                 'notre lecture donne le même montant');
+    } else {
+      indication(dlCheque, 'Recoupement', 'lettres ⇄ case, par l’extracteur',
+                 'ne concordent pas', 'à vérifier');
+    }
   }
   conf.appendChild(colCheque);
   conf.appendChild(colonne('Bon de commande', [

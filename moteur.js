@@ -2036,10 +2036,11 @@
       }
       var brut = paire.cheque ? paire.cheque.sommeLettres : '';
       if (brut) l[C.lettresTexte] = cc(brut, couleur);
-      if (paire.concordance === true) l[C.concordance] = cc('oui', couleur);
-      else if (paire.concordance === false) {
-        l[C.concordance] = cc('NON — à vérifier', couleur);
-      }
+      /* Une seule source de verite pour cette formulation : la dupliquer ici
+         faisait dire au classeur « NON — a verifier » sur une ligne que la page
+         declarait conforme. */
+      var mots = concordanceEnMots(paire);
+      if (mots) l[C.concordance] = cc(mots, couleur);
     };
 
     /* --- quel lien pour quelle ligne SUSI --- */
@@ -2340,11 +2341,20 @@
   var VERIF_ENTIERS = ['pageCheque', 'pageBDC', 'ligneSusi'];
 
   /** « true » et « false » ne disent rien a un agent : on ecrit ce que cela veut
-   *  dire, et ce que cela lui demande. */
+   *  dire, et ce que cela lui demande.
+   *
+   *  Nuance qui compte : l'extracteur peut echouer a recouper une graphie abimee
+   *  (« duapante trois euros ») alors que notre lecture floue la resout au meme
+   *  montant que les chiffres. Ecrire « a verifier » dans ce cas contredirait un
+   *  constat conforme — il n'y a rien a verifier. */
   function concordanceEnMots(c) {
     if (c.concordance === true) return 'oui';
-    if (c.concordance === false) return 'NON — à vérifier';
-    return '';
+    if (c.concordance !== false) return '';
+    var lettresCollent = c.montantLettres != null && c.montantCheque != null
+      && memeMontant(c.montantLettres, c.montantCheque);
+    return lettresCollent
+      ? 'non recoupé par l’extracteur — notre lecture donne le même montant'
+      : 'NON — à vérifier';
   }
 
   function feuilleVerification(resultat) {

@@ -710,8 +710,14 @@ verifie('la case en chiffres est écrite : 64,87 €',
 verifie('LA SOMME EN TOUTES LETTRES est écrite EN ENTIER',
         lRich && val(lRich, iLettres) === 'Soixante quatre euros et 87 cts',
         String(lRich && val(lRich, iLettres)));
+/* Ici les lettres se lisent 64,87 comme les chiffres : l'extracteur n'a pas su
+   recouper la graphie, mais notre lecture tombe juste. La colonne doit le dire
+   ainsi — ecrire « à vérifier » contredirait un constat conforme. */
 verifie('la discordance est écrite en clair, pas en « false »',
-        lRich && val(lRich, iConc) === 'NON — à vérifier',
+        lRich && /notre lecture donne le même montant/.test(String(val(lRich, iConc))),
+        String(lRich && val(lRich, iConc)));
+verifie('et rien n’invite à vérifier quand notre lecture concorde',
+        lRich && !/à vérifier/.test(String(val(lRich, iConc))),
         String(lRich && val(lRich, iConc)));
 
 const lVit = ligneC('VITRY');
