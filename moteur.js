@@ -1074,6 +1074,13 @@
         });
       }
 
+      /* Les deux garde-fous ont besoin de savoir si le bon de commande et SUSI
+         s'accordent : on le calcule une fois, ici. */
+      var accordBDCSusi = p.totalBDC != null && s.net != null
+        && memeMontant(p.totalBDC, s.net);
+      var chiffreDouteux = accordBDCSusi && reference != null
+        && !memeMontant(reference, s.net);
+
       /* L'extracteur signale un desaccord entre les lettres et la case en
          chiffres. On ne le releve que si le chiffre est la SEULE source : quand la
          case, le bon de commande et SUSI concordent, le montant est confirme trois
@@ -1081,7 +1088,7 @@
       var confirmeAilleurs = reference != null
         && p.totalBDC != null && memeMontant(p.totalBDC, reference)
         && s.net != null && memeMontant(s.net, reference);
-      if (p.concordance === false && !confirmeAilleurs) {
+      if (p.concordance === false && !confirmeAilleurs && !chiffreDouteux) {
         anomalies.push({
           gravite: 'A VERIFIER', type: 'Lettres et chiffres discordants sur le chèque',
           texte: 'L’extracteur signale que la somme en toutes lettres ne recoupe pas la case'
@@ -1095,7 +1102,8 @@
 
       /* Le bon de commande colle-t-il au chèque ? Deux montants en chiffres :
          la comparaison est fiable, contrairement a celle des lettres. */
-      if (p.totalBDC != null && valeurCheque != null && !memeMontant(p.totalBDC, valeurCheque)) {
+      if (p.totalBDC != null && valeurCheque != null && !chiffreDouteux
+          && !memeMontant(p.totalBDC, valeurCheque)) {
         anomalies.push({
           gravite: 'A VERIFIER', type: 'Bon de commande ≠ chèque',
           texte: 'Total du bon de commande ' + eur(p.totalBDC) + ' €, chèque ' + eur(valeurCheque) + ' €.',
@@ -1103,8 +1111,32 @@
         });
       }
 
+      /* GARDE-FOU DU TEMOIN UNIQUE.
+         Quand le bon de commande et SUSI s'accordent entre eux et que seule la
+         case du cheque dit autre chose, c'est la LECTURE de la case qui est
+         suspecte — un chiffre de trop est bien plus probable qu'une double erreur
+         de saisie identique. On ne corrige donc pas : on fait verifier.
+         « Les chiffres font foi » reste vrai ; cela ne dispense pas de compter
+         les temoins. */
+      if (chiffreDouteux) {
+        var appuiLettres = p.montantLettres != null
+          && Math.abs(cts(p.montantLettres) - cts(s.net)) < Math.abs(cts(p.montantLettres) - cts(reference));
+        anomalies.push({
+          gravite: 'A VERIFIER', type: 'Montant en chiffres du chèque douteux',
+          texte: 'La case du chèque est lue ' + eur(reference) + ' €, mais le bon de commande'
+            + ' et SUSI portent tous deux ' + eur(s.net) + ' €'
+            + (appuiLettres ? ', et la somme en lettres (' + eur(p.montantLettres)
+               + ' €) va dans le même sens' : '')
+            + '. Deux sources concordantes contre une lecture : c’est la lecture du'
+            + ' chèque qui est probablement fautive.',
+          solution: 'Regarder la page ' + (p.pageCheque == null ? '?' : p.pageCheque)
+            + ' du PDF. Si le chèque porte bien ' + eur(s.net)
+            + ' €, il n’y a rien à corriger dans SUSI.'
+        });
+      }
+
       /* Le cœur : la saisie SUSI, comparee au montant en chiffres. */
-      var ecart = (reference != null && s.net != null)
+      var ecart = (reference != null && s.net != null && !chiffreDouteux)
         ? (cts(reference) - cts(s.net)) / 100 : null;
       var correction = null;
       if (ecart != null && cts(ecart) !== 0) {

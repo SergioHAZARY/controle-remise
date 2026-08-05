@@ -98,6 +98,27 @@ Un champ `montant_concordance` **absent** vaut `null`, jamais `false` : « l'ext
 ne s'est pas prononcé » n'est pas « les montants ne concordent pas ». Les anciens
 exports, sans ces colonnes, continuent de fonctionner à l'identique.
 
+### Aucune source seule ne corrige contre deux sources qui s'accordent
+
+Relevé en production sur **BRISSON RENE** : la case du chèque est lue `387,88`, le
+bon de commande dit `38,88`, SUSI dit `38,88`, les lettres disent
+« Trente huit euros ». Un chiffre de trop à la lecture est infiniment plus probable
+qu'une double erreur de saisie identique — et l'outil proposait pourtant de créditer
+**349,00 € de plus**.
+
+C'est le miroir exact du cas DECOUFLEY. « Les chiffres font foi » reste vrai ; cela
+ne dispense pas de compter les témoins.
+
+| Situation | Décision |
+|---|---|
+| bon de commande **=** SUSI, chèque différent | **aucune correction** — `À VÉRIFIER : montant en chiffres du chèque douteux`, avec la page à relire |
+| chèque **=** bon de commande, SUSI différent | **correction** — SUSI est le seul en tort |
+| pas de bon de commande | **correction** — le chèque garde son autorité |
+
+Un seul constat est émis dans le cas douteux : signaler en plus la discordance
+lettres/chiffres et l'écart bon de commande/chèque serait dire trois fois la même
+chose.
+
 ### Le montant en chiffres fait foi
 
 La référence est le montant **en chiffres** du chèque, à défaut le total du bon de
@@ -204,6 +225,11 @@ affiché :
 |---|---|
 | **Excel** `.xlsx` | cinq feuilles. La première, **`SUSI corrigé`**, reproduit l'export SUSI à l'identique. Suivent *Constats*, *Écart des totaux*, *Clients non saisis*, *Synthèse*. Montants en **vrais nombres**, en-tête figé, filtre automatique. |
 | **CSV** | le même tableau `SUSI corrigé`, séparateur `;`, marque UTF-8 pour Excel français |
+
+Dans le panneau de détail, la somme en lettres s'affiche **dans son texte** —
+`Soixante quatre euros et 87 cts` — parce que c'est cela que l'agent compare à
+l'image du chèque ; le nombre qu'on en tire passe en mention. La ligne
+`En chiffres` précise sa source : *case à droite du chèque*.
 
 ### La feuille `SUSI corrigé`
 

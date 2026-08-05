@@ -844,8 +844,12 @@ function rendreFiltres(constats) {
   });
 }
 
-function ligneDef(dl, k, v, classe) {
-  dl.appendChild(texte(document.createElement('dt'), k));
+function ligneDef(dl, k, v, classe, mention) {
+  var dt = texte(document.createElement('dt'), k);
+  if (mention) {
+    dt.appendChild(texte(document.createElement('span'), mention)).className = 'note';
+  }
+  dl.appendChild(dt);
   var dd = texte(document.createElement('dd'), v == null || v === '' ? '—' : String(v));
   dd.className = (v == null || v === '' ? 'vide ' : '') + (classe || '');
   dl.appendChild(dd);
@@ -879,7 +883,7 @@ function colonne(titre, paires) {
   d.className = 'colonne';
   d.appendChild(texte(document.createElement('h4'), titre));
   var dl = document.createElement('dl');
-  paires.forEach(function (p) { ligneDef(dl, p[0], p[1], p[2]); });
+  paires.forEach(function (p) { ligneDef(dl, p[0], p[1], p[2], p[3]); });
   d.appendChild(dl);
   return d;
 }
@@ -938,7 +942,8 @@ function rendreConstat(c) {
 
   var conf = document.createElement('div');
   conf.className = 'confront';
-  var rangs = [['En chiffres', c.montantCheque == null ? '' : eur(c.montantCheque), 'retenu']];
+  var rangs = [['En chiffres', c.montantCheque == null ? '' : eur(c.montantCheque),
+                'retenu', 'case à droite du chèque']];
   /* La case en chiffres, a droite du cheque : la reference quand les lettres sont
      mal lues. On ne la repete que si elle differe du montant retenu. */
   if (c.montantCase != null && !AFM.memeMontant(c.montantCase, c.montantCheque)) {
@@ -949,10 +954,14 @@ function rendreConstat(c) {
 
   /* La somme en lettres : affichee, en retrait, et marquee quand elle diverge. */
   var dlCheque = colCheque.querySelector('dl');
-  indication(dlCheque, 'En lettres', 'indication, hors calcul',
-             c.montantLettres == null ? '' : eur(c.montantLettres),
+  /* La somme en lettres s'affiche DANS SON TEXTE — « Soixante quatre euros et
+     87 cts » — parce que c'est cela que l'agent compare a l'image du cheque. Le
+     nombre que nous en tirons passe en mention, avec le marqueur de divergence. */
+  indication(dlCheque, 'En lettres',
+             (c.montantLettres == null ? 'non lue' : 'lue ' + eur(c.montantLettres) + ' €')
+               + ' — indication, hors calcul',
+             c.sommeLettres || (c.montantLettres == null ? '' : eur(c.montantLettres)),
              c.lettresDivergentes ? '≠ chiffres' : '');
-  indication(dlCheque, 'Écrit', 'tel que lu sur le chèque', c.sommeLettres, '');
   /* Le recoupement fait par l'extracteur, qui voit l'image du cheque — un avis
      mieux informe que le notre, qui ne lit que du texte. */
   if (c.concordance !== null && c.concordance !== undefined) {
