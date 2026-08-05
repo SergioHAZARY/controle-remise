@@ -151,25 +151,47 @@ Le convertisseur tolère les fautes de plume, parce que les clients en font :
 Chaque mot est rapproché du dictionnaire à une ou deux lettres près. Quand la
 partie en euros reste illisible, l'outil le dit au lieu d'inventer un montant.
 
-### Le nom du client vient du bon de commande
+### Le nom du client vient du bon de commande, jamais du chèque
 
-Trois sources, trois qualités :
+| Source | Ce qu'elle donne | Usage |
+|---|---|---|
+| **bon de commande** | `Monsieur Francois VITRY` — civilité, prénom, patronyme | **le nom retenu** |
+| SUSI | `VITRY FRANCOIS` — tronqué à la largeur de la colonne | à défaut |
+| chèque | `M OU MME GERARD CYMERMAN` — le **titulaire du compte** | **jamais** |
 
-| Source | Ce qu'elle donne |
-|---|---|
-| **bon de commande** | `Monsieur Francois VITRY` — civilité, prénom, patronyme, complet et exact |
-| SUSI | `VITRY FRANCOIS` — tronqué à la largeur de la colonne |
-| chèque | `Atlas For Men` — le bénéficiaire, pas le client |
+Un chèque ne porte pas le nom du client : il porte celui du **titulaire du compte**.
+Ce peut être le conjoint, ou deux personnes distinctes —
+`MME COFFIN ARLETTE OU MME CATHERINE DELACOTTE`. Le présenter comme le client de la
+commande serait faux au regard du métier, pas seulement inélégant.
 
-Le résultat retient donc **le nom du bon de commande**, et garde celui de SUSI dans
-une colonne voisine — c'est la clef pour retrouver la ligne dans le fichier
-d'origine. Le nom du chèque ne sert que de secours, quand aucun bon de commande
-n'a été apparié.
+Quand ni le bon de commande ni SUSI ne livrent de nom, l'outil **ne bricole pas** :
+il l'écrit et renvoie à la page à lire —
+`(nom non lu sur le bon de commande — page 38)` ou
+`(bon de commande absent du PDF — chèque page 31)`.
 
-Le chèque étant libellé à l'ordre du destinataire, l'extraction range ce nom
+Le nom du chèque n'est pas perdu pour autant : il reste dans la colonne
+`Nom porté par le chèque (titulaire du compte)`, et le poste *Clients non saisis*
+le cite dans son détail. Une colonne `Origine du nom` dit d'où vient chaque nom
+affiché — `bon de commande` ou `SUSI`.
+
+Le chèque étant libellé à l'ordre du destinataire, l'extraction range son nom
 tantôt dans `nom_client`, tantôt dans `beneficiary_name`, et l'OCR le déforme sans
-cesse. Le moteur écarte toute la famille de variantes et retient le champ qui
-reste.
+cesse. Le moteur écarte toute la famille de variantes (`Athas Formen`, `D'ATLAS`,
+`Atlas for Men Ill`) et retient le champ qui reste.
+
+### Un chèque ne devient pas un bon de commande
+
+`num_client` était un indice décisif de bon de commande. Or l'extracteur peut le
+lire aussi sur un chèque : le chèque devenait alors un bon de commande, la paire se
+défaisait, et le « nom du bon de commande » affiché était en réalité celui du
+chèque. Chaque camp est désormais défini par ce qui **n'existe que de son côté** :
+
+| Bon de commande | Chèque |
+|---|---|
+| articles, n° de commande, code avantage, montant d'articles, frais d'envoi | n° de chèque, somme en lettres, case en chiffres, n° de compte, code guichet |
+
+Quand les deux jeux d'indices apparaissent, **les articles l'emportent** — un chèque
+n'en a jamais. `num_client` n'arbitre plus qu'à défaut de tout le reste.
 
 ### Le rapprochement
 

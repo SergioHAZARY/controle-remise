@@ -974,9 +974,8 @@
       pr.nomBDC = (pr.bdc && pr.bdc.nomClient) || '';
       pr.nomCheque = (pr.cheque && pr.cheque.nomRetenu) || '';
       pr.nom = pr.nomBDC || pr.nomCheque;
-      /* D'ou vient le nom affiche : la question se pose des qu'un nom detonne au
-         milieu des autres, et une reponse doit etre disponible sans enqueter. */
-      pr.nomSource = pr.nomBDC ? 'bon de commande' : (pr.nomCheque ? 'chèque' : '');
+      /* `pr.nom` sert au rapprochement et aux messages internes ; le nom AFFICHE
+         passe par nomClient(), qui n'accepte jamais celui du cheque. */
       pr.motsNom = ensembleNom(
         ((pr.bdc && pr.bdc.nomClient) || '') + ' ' + ((pr.cheque && pr.cheque.nomRetenu) || ''));
       pr.montantCheque = pr.cheque ? pr.cheque.montant : null;
@@ -992,6 +991,29 @@
     });
 
     return { pages: pages, paires: paires, erreurs: erreurs };
+  }
+
+  /** LE NOM DU CLIENT : LE BON DE COMMANDE, A DEFAUT SUSI, JAMAIS LE CHEQUE.
+   *
+   *  Un cheque porte le nom du TITULAIRE DU COMPTE — « M OU MME GERARD CYMERMAN »,
+   *  « MME COFFIN ARLETTE OU MME CATHERINE DELACOTTE ». Ce n'est pas le client de
+   *  la commande : ce peut etre le conjoint, ou deux personnes distinctes. Le
+   *  presenter comme le client serait faux.
+   *
+   *  Quand ni le bon de commande ni SUSI ne livrent de nom, on ne bricole pas : on
+   *  le dit, et on renvoie a la page a lire. */
+  function nomClient(p, nomSusi) {
+    if (p.nomBDC) return { nom: p.nomBDC, source: 'bon de commande' };
+    if (nomSusi) return { nom: nomSusi, source: 'SUSI' };
+    if (p.pageBDC != null) {
+      return { nom: '(nom non lu sur le bon de commande — page ' + p.pageBDC + ')',
+               source: '' };
+    }
+    if (p.pageCheque != null) {
+      return { nom: '(bon de commande absent du PDF — chèque page ' + p.pageCheque + ')',
+               source: '' };
+    }
+    return { nom: '(nom non lu)', source: '' };
   }
 
   /* ================================================================
@@ -1203,9 +1225,9 @@
           /* Le nom complet du bon de commande passe devant celui de SUSI, qui est
              tronque. Celui de SUSI reste a cote : c'est la clef pour retrouver la
              ligne dans le fichier d'origine. */
-          client: p.nomBDC || s.nom || p.nomCheque,
+          client: nomClient(p, s.nom).nom,
           clientBDC: p.nomBDC, clientSusi: s.nom, clientCheque: p.nomCheque,
-          clientSource: p.nomBDC ? 'bon de commande' : (s.nom ? 'SUSI' : 'chèque'),
+          clientSource: nomClient(p, s.nom).source,
           lot: s.lot, source: s.source, ligneSusi: s.ligneFeuille,
           pages: p.pages.join(' / '),
           pageCheque: p.pageCheque, pageBDC: p.pageBDC,
@@ -1228,9 +1250,9 @@
       var ref = valeurRetenue(p);
       constats.push({
         gravite: 'NON SAISI', type: 'Paiement non saisi dans SUSI',
-        client: p.nomBDC || p.nomCheque || '(nom non lu)',
+        client: nomClient(p, '').nom,
         clientBDC: p.nomBDC, clientSusi: '', clientCheque: p.nomCheque,
-        clientSource: p.nomSource,
+        clientSource: nomClient(p, '').source,
         lot: '', source: '', ligneSusi: '',
         pages: p.pages.join(' / '),
         pageCheque: p.pageCheque, pageBDC: p.pageBDC,
@@ -1377,8 +1399,8 @@
       var p = lien.paire, s = lien.susi, v = valeurRetenue(p);
       if (v == null) {
         postes.illisible.entrees.push({
-          client: p.nomBDC || s.nom, nomSusi: s.nom, montant: s.net || 0,
-          nomSource: p.nomBDC ? 'bon de commande' : 'SUSI',
+          client: nomClient(p, s.nom).nom, nomSusi: s.nom, montant: s.net || 0,
+          nomSource: nomClient(p, s.nom).source,
           pageCheque: p.pageCheque, pageBDC: p.pageBDC,
           detail: 'SUSI ' + eur(s.net) + ' €, montant du chèque non extrait'
             + (p.pages.length ? ' (pages ' + p.pages.join(' / ') + ')' : '')
@@ -1388,8 +1410,8 @@
       var d = ((cts(s.net) || 0) - cts(v)) / 100;
       if (cts(d) !== 0) {
         postes.malSaisi.entrees.push({
-          client: p.nomBDC || s.nom, nomSusi: s.nom, montant: d,
-          nomSource: p.nomBDC ? 'bon de commande' : 'SUSI',
+          client: nomClient(p, s.nom).nom, nomSusi: s.nom, montant: d,
+          nomSource: nomClient(p, s.nom).source,
           pageCheque: p.pageCheque, pageBDC: p.pageBDC,
           detail: 'chèque ' + eur(v) + ' €, SUSI ' + eur(s.net) + ' €'
             + (p.pageCheque != null ? ' — chèque page ' + p.pageCheque : '')
@@ -1415,15 +1437,16 @@
         : (p.montantCheque != null ? 'chèque de ' + eur(v) + ' €'
                                    : 'bon de commande de ' + eur(v) + ' €');
       postes.oublie.entrees.push({
-        client: p.nomBDC || p.nomCheque || '(nom non lu)', nomSusi: '',
-        nomSource: p.nomSource,
+        client: nomClient(p, '').nom, nomSusi: '',
+        nomSource: nomClient(p, '').source,
         montant: v != null ? -v : 0,
         sansMontant: v == null,
         pageCheque: p.pageCheque, pageBDC: p.pageBDC,
         detail: libelleMontant
           + (ou.length ? ' — ' + ou.join(', ') : '')
-          + (p.nomSource === 'chèque'
-             ? ' — nom lu sur le chèque : le bon de commande n’a pas livré de nom'
+          + (p.nomCheque
+             ? ' — le chèque porte « ' + p.nomCheque + ' », soit le titulaire du'
+               + ' compte et non forcément le client'
              : '')
       });
     });
@@ -1530,6 +1553,7 @@
     ['client', 'Client — nom complet (bon de commande)'],
     ['clientSource', 'Origine du nom'],
     ['clientSusi', 'Nom client dans SUSI'],
+    ['clientCheque', 'Nom porté par le chèque (titulaire du compte)'],
     ['lot', 'Lot SUSI'], ['ligneSusi', 'Ligne SUSI'], ['source', 'Fichier SUSI'],
     ['pageCheque', 'Page PDF — chèque'], ['pageBDC', 'Page PDF — bon de commande'],
     ['noCommande', 'N° commande'], ['numClient', 'N° client'],
@@ -2000,7 +2024,7 @@
       pose(l, ix.lot, refLot.lot || '', 'rouge');
       pose(l, ix.operatrice, premiere.operatrice || refLot.operatrice || '', 'rouge');
       pose(l, ix.idClient, pr.numClient || '', 'rouge');
-      pose(l, ix.nom, pr.nomBDC || pr.nomCheque || '(nom non lu)', 'rouge');
+      pose(l, ix.nom, nomClient(pr, '').nom, 'rouge');
       if (v != null) {
         pose(l, ix.paiement, cts(v) / 100, 'rouge');
         pose(l, ix.net, cts(v) / 100, 'rouge');
@@ -2014,7 +2038,7 @@
       pose(l, C.statut, 'À SAISIR — absent de SUSI', 'rouge');
       l[C.pageCheque] = ce(pr.pageCheque, 'rouge');
       l[C.pageBDC] = ce(pr.pageBDC, 'rouge');
-      pose(l, C.nomComplet, pr.nomBDC || pr.nomCheque || '', 'rouge');
+      pose(l, C.nomComplet, pr.nomBDC || '', 'rouge');
       poserCheque(l, pr, 'rouge');
       pose(l, C.ecart, v != null ? cts(v) / 100 : '', 'rouge');
       pose(l, C.expl, 'Présent dans le PDF extrait'
@@ -2281,7 +2305,7 @@
     booleen: booleen,
     montantEnLettres: montantEnLettres,
     motsNom: motsNom, estBeneficiaire: estBeneficiaire, normaliserId: normaliserId,
-    lireSUSI: lireSUSI, lireExtraction: lireExtraction,
+    lireSUSI: lireSUSI, lireExtraction: lireExtraction, nomClient: nomClient,
     rapprocher: rapprocher, controler: controler,
     exporterCSV: exporterCSV, exporterXLSX: exporterXLSX,
     exporterSusiCSV: exporterSusiCSV, grilleSusiCorrige: grilleSusiCorrige,
