@@ -255,9 +255,25 @@ les colonnes d'origine gardent leur place :
 | `Statut correction` | `CORRIGÉ` · `À SAISIR — absent de SUSI` · `SANS BON DE COMMANDE` |
 | **`Page PDF — chèque`** | **la page exacte du chèque dans le PDF** |
 | **`Page PDF — bon de commande`** | **la page exacte du bon de commande** |
+| `Nom complet (bon de commande)` | `Monsieur Francois VITRY`, là où SUSI tronque |
+| **`Chèque — case en chiffres`** | **`montant_chiffres` : la case à droite du chèque** |
+| **`Chèque — somme en toutes lettres`** | **le texte entier : `Soixante quatre euros et 87 cts`** |
+| `Lettres = chiffres ?` | `oui` · `NON — à vérifier` |
 | `Montant SUSI d'origine` | ce que SUSI portait avant correction |
 | `Écart (€)` | de combien |
 | `Explication` | en une phrase |
+
+L'ordre suit les questions de l'agent : qu'est-ce qui cloche, où regarder, qui
+est-ce, que dit le chèque en chiffres, que dit-il en lettres, les deux
+s'accordent-ils, qu'avait SUSI, de combien, pourquoi.
+
+La somme en lettres est écrite **en entier**, telle que lue sur le chèque — pas
+convertie en nombre. C'est ce texte que l'agent compare à l'image. La conversion en
+nombre reste disponible dans la feuille *Constats*, colonne
+`Chèque — lettres, converties en nombre`.
+
+Ces trois colonnes sont remplies dès qu'un chèque a été apparié, corrigé ou non :
+un contrôle par échantillon sur une ligne conforme fait partie du métier.
 
 ### Deux colonnes de page, et non une
 

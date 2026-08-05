@@ -1500,9 +1500,9 @@
     ['noCommande', 'N° commande'], ['numClient', 'N° client'],
     ['montantCheque', 'Chèque (chiffres) — RETENU'],
     ['montantCase', 'Chèque — case en chiffres'],
-    ['montantLettres', 'Chèque (lettres) — indication'],
+    ['sommeLettres', 'Chèque — somme en toutes lettres'],
+    ['montantLettres', 'Chèque — lettres, converties en nombre'],
     ['concordanceTexte', 'Lettres = chiffres ?'],
-    ['sommeLettres', 'Somme en toutes lettres (indication)'],
     ['totalBDC', 'Total bon de commande'],
     ['susiNet', 'Montant saisi SUSI'], ['correction', 'Montant corrigé'],
     ['ecart', 'Écart (€)'], ['texte', 'Constat'], ['solution', 'Solution appliquée']
@@ -1857,9 +1857,13 @@
     var ixl = modele.indexLot || IXL_DEFAUT;
     var nbSusi = Math.max(modele.nbColonnes || 20, 20);
     /* L'ordre compte : l'agent lit le statut, puis va droit a la page. */
+    /* L'ordre suit les questions de l'agent : qu'est-ce qui cloche, ou regarder,
+       qui est-ce, que dit le cheque en chiffres, que dit-il en lettres, les deux
+       s'accordent-ils, qu'avait SUSI, de combien, pourquoi. */
     var C = { statut: nbSusi, pageCheque: nbSusi + 1, pageBDC: nbSusi + 2,
-      nomComplet: nbSusi + 3, avant: nbSusi + 4, ecart: nbSusi + 5, expl: nbSusi + 6 };
-    var largeur = nbSusi + 7;
+      nomComplet: nbSusi + 3, caseChiffres: nbSusi + 4, lettresTexte: nbSusi + 5,
+      concordance: nbSusi + 6, avant: nbSusi + 7, ecart: nbSusi + 8, expl: nbSusi + 9 };
+    var largeur = nbSusi + 10;
 
     var vide = function () {
       var l = [];
@@ -1869,6 +1873,21 @@
     var pose = function (l, col, valeur, couleur) {
       if (col === undefined || col < 0) return;
       l[col] = cc(valeur, couleur);
+    };
+
+    /* Les trois colonnes du cheque, remplies des qu'un cheque a ete apparie —
+       corrige ou non. Un agent doit pouvoir controler n'importe quelle ligne. */
+    var poserCheque = function (l, paire, couleur) {
+      if (!paire) return;
+      if (paire.montantCase != null) {
+        l[C.caseChiffres] = cc(cts(paire.montantCase) / 100, couleur);
+      }
+      var brut = paire.cheque ? paire.cheque.sommeLettres : '';
+      if (brut) l[C.lettresTexte] = cc(brut, couleur);
+      if (paire.concordance === true) l[C.concordance] = cc('oui', couleur);
+      else if (paire.concordance === false) {
+        l[C.concordance] = cc('NON — à vérifier', couleur);
+      }
     };
 
     /* --- quel lien pour quelle ligne SUSI --- */
@@ -1908,6 +1927,7 @@
             l[C.pageBDC] = ce(lien.paire.pageBDC, couleur);
             /* SUSI tronque les noms longs ; le bon de commande ne les tronque pas. */
             if (lien.paire.nomBDC) pose(l, C.nomComplet, lien.paire.nomBDC, couleur);
+            poserCheque(l, lien.paire, couleur);
           }
 
           if (corrige) {
@@ -1960,6 +1980,7 @@
       l[C.pageCheque] = ce(pr.pageCheque, 'rouge');
       l[C.pageBDC] = ce(pr.pageBDC, 'rouge');
       pose(l, C.nomComplet, pr.nomBDC || pr.nomCheque || '', 'rouge');
+      poserCheque(l, pr, 'rouge');
       pose(l, C.ecart, v != null ? cts(v) / 100 : '', 'rouge');
       pose(l, C.expl, 'Présent dans le PDF extrait'
         + (pr.pages.length ? ' (pages ' + pr.pages.join(' / ') + ')' : '')
@@ -2055,6 +2076,9 @@
     pose(eD, C.pageCheque, 'Page PDF — chèque', 'entete');
     pose(eD, C.pageBDC, 'Page PDF — bon de commande', 'entete');
     pose(eD, C.nomComplet, 'Nom complet (bon de commande)', 'entete');
+    pose(eD, C.caseChiffres, 'Chèque — case en chiffres', 'entete');
+    pose(eD, C.lettresTexte, 'Chèque — somme en toutes lettres', 'entete');
+    pose(eD, C.concordance, 'Lettres = chiffres ?', 'entete');
     pose(eD, C.avant, 'Montant SUSI d’origine', 'entete');
     pose(eD, C.ecart, 'Écart (€)', 'entete');
     pose(eD, C.expl, 'Explication', 'entete');
