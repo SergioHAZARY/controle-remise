@@ -1204,7 +1204,11 @@
       if (!enCommun.length && Object.keys(p.motsNom).length) {
         anomalies.push({
           gravite: 'A VERIFIER', type: 'Nom divergent',
-          texte: 'Bon de commande « ' + p.nom + ' », SUSI « ' + s.nom + ' ».',
+          /* On nomme la source du nom compare : ecrire « bon de commande » alors
+             que le nom vient du cheque enverrait l'agent lire la mauvaise page. */
+          texte: (p.nomBDC ? 'Bon de commande « ' + p.nomBDC + ' »'
+                           : 'Chèque « ' + p.nomCheque + ' » (titulaire du compte)')
+            + ', SUSI « ' + s.nom + ' ».',
           solution: 'Rapprochement fait sur le montant seul : confirmer qu\'il s\'agit du même client.'
         });
       }
