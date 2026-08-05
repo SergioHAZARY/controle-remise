@@ -130,12 +130,25 @@ Le convertisseur tolère les fautes de plume, parce que les clients en font :
 Chaque mot est rapproché du dictionnaire à une ou deux lettres près. Quand la
 partie en euros reste illisible, l'outil le dit au lieu d'inventer un montant.
 
-### Le nom du client sur un chèque
+### Le nom du client vient du bon de commande
 
-Le chèque est libellé à l'ordre du destinataire, jamais du client. L'extraction
-range ce nom tantôt dans `nom_client`, tantôt dans `beneficiary_name`, et l'OCR
-le déforme sans cesse. Le moteur écarte toute la famille de variantes et retient
-le champ qui reste.
+Trois sources, trois qualités :
+
+| Source | Ce qu'elle donne |
+|---|---|
+| **bon de commande** | `Monsieur Francois VITRY` — civilité, prénom, patronyme, complet et exact |
+| SUSI | `VITRY FRANCOIS` — tronqué à la largeur de la colonne |
+| chèque | `Atlas For Men` — le bénéficiaire, pas le client |
+
+Le résultat retient donc **le nom du bon de commande**, et garde celui de SUSI dans
+une colonne voisine — c'est la clef pour retrouver la ligne dans le fichier
+d'origine. Le nom du chèque ne sert que de secours, quand aucun bon de commande
+n'a été apparié.
+
+Le chèque étant libellé à l'ordre du destinataire, l'extraction range ce nom
+tantôt dans `nom_client`, tantôt dans `beneficiary_name`, et l'OCR le déforme sans
+cesse. Le moteur écarte toute la famille de variantes et retient le champ qui
+reste.
 
 ### Le rapprochement
 

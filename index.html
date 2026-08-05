@@ -938,16 +938,28 @@ function rendreConstat(c) {
 
   var conf = document.createElement('div');
   conf.className = 'confront';
-  var colCheque = colonne('Chèque', [
-    ['En chiffres', c.montantCheque == null ? '' : eur(c.montantCheque), 'retenu'],
-    ['Page du PDF', c.pageCheque == null ? '' : 'page ' + c.pageCheque, 'pivot']
-  ]);
+  var rangs = [['En chiffres', c.montantCheque == null ? '' : eur(c.montantCheque), 'retenu']];
+  /* La case en chiffres, a droite du cheque : la reference quand les lettres sont
+     mal lues. On ne la repete que si elle differe du montant retenu. */
+  if (c.montantCase != null && !AFM.memeMontant(c.montantCase, c.montantCheque)) {
+    rangs.push(['Case du chèque', eur(c.montantCase), 'pivot']);
+  }
+  rangs.push(['Page du PDF', c.pageCheque == null ? '' : 'page ' + c.pageCheque, 'pivot']);
+  var colCheque = colonne('Chèque', rangs);
+
   /* La somme en lettres : affichee, en retrait, et marquee quand elle diverge. */
   var dlCheque = colCheque.querySelector('dl');
   indication(dlCheque, 'En lettres', 'indication, hors calcul',
              c.montantLettres == null ? '' : eur(c.montantLettres),
              c.lettresDivergentes ? '≠ chiffres' : '');
   indication(dlCheque, 'Écrit', 'tel que lu sur le chèque', c.sommeLettres, '');
+  /* Le recoupement fait par l'extracteur, qui voit l'image du cheque — un avis
+     mieux informe que le notre, qui ne lit que du texte. */
+  if (c.concordance !== null && c.concordance !== undefined) {
+    indication(dlCheque, 'Recoupement', 'lettres ⇄ case, par l’extracteur',
+               c.concordance ? 'concordent' : 'ne concordent pas',
+               c.concordance ? '' : 'à vérifier');
+  }
   conf.appendChild(colCheque);
   conf.appendChild(colonne('Bon de commande', [
     ['Total', c.totalBDC == null ? '' : eur(c.totalBDC), 'retenu'],
@@ -956,6 +968,7 @@ function rendreConstat(c) {
     ['N° client', c.numClient]
   ]));
   conf.appendChild(colonne('Saisie SUSI', [
+    ['Nom dans SUSI', c.clientSusi],
     ['Lot', c.lot],
     ['Montant saisi', c.susiNet == null ? '' : eur(c.susiNet),
       c.correction != null ? 'faux' : ''],
