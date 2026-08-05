@@ -70,6 +70,34 @@ tiers ne voit passer les données.
 | **Identité** | nom et n° client entre bon de commande et SUSI | le bon de commande |
 | **Rien d'oublié** | client non saisi · saisie sans justificatif · page non extraite | — |
 
+### La case en chiffres du chèque
+
+L'extracteur rend trois colonnes qui changent tout :
+
+| Colonne | Contenu |
+|---|---|
+| `montant_chiffres` | la case en chiffres, à droite du chèque — « 64,87 € » |
+| `montant_verifie` | le montant confirmé après recoupement par l'extracteur |
+| `montant_concordance` | `true` / `false` : les lettres et la case s'accordent-elles |
+
+La référence se prend du plus sûr au moins sûr : `montant_verifie`, puis
+`montant_chiffres`, puis l'ancien champ `amount`. Jamais les lettres.
+
+Sur le chèque du Crédit Mutuel des captures, l'extracteur n'a pas lu les « 87 cts »
+manuscrits : les lettres donnent 64,00 €, la case donne **64,87 €**. C'est 64,87 €
+qui est retenu. Sans la case, l'outil aurait proposé de corriger SUSI de 87 centimes
+dans le mauvais sens.
+
+**La discordance ne devient un constat que si le chiffre est la seule source.**
+Quand la case, le total du bon de commande et la saisie SUSI disent la même chose,
+le montant est confirmé trois fois et l'illisibilité des lettres n'y change rien —
+alerter là aurait noyé l'agent sous des signaux sans objet. Dès que SUSI diverge,
+en revanche, la discordance est signalée avec la page à relire.
+
+Un champ `montant_concordance` **absent** vaut `null`, jamais `false` : « l'extracteur
+ne s'est pas prononcé » n'est pas « les montants ne concordent pas ». Les anciens
+exports, sans ces colonnes, continuent de fonctionner à l'identique.
+
 ### Le montant en chiffres fait foi
 
 La référence est le montant **en chiffres** du chèque, à défaut le total du bon de

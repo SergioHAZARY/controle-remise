@@ -517,6 +517,17 @@
      5. Montants
      ================================================================ */
 
+  /** Un booleen tel qu'un CSV le transporte : « true », « TRUE », « 1 », « oui »,
+   *  « vrai »... et `null` quand le champ est absent — ce qui ne veut pas dire
+   *  `false`, mais « l'extracteur ne s'est pas prononce ». */
+  function booleen(v) {
+    if (v == null || v === '') return null;
+    var t = sansAccent(String(v)).trim();
+    if (/^(true|1|oui|vrai|yes|y|o|ok)$/.test(t)) return true;
+    if (/^(false|0|non|faux|no|n|ko)$/.test(t)) return false;
+    return null;
+  }
+
   /** Lit un montant ecrit en chiffres, quel que soit l'usage du point et de la
    *  virgule : « 2,457.96 », « 31,83 € », « 33,87€ », « 59,77 ». */
   function montant(v) {
@@ -850,6 +861,14 @@
       var produits = champ(l, ['products']);
       var noClient = champ(l, ['num_client']);
       var total = montant(champ(l, ['total_price']));
+      /* Les trois colonnes ajoutees a l'extracteur. Absentes des anciens exports :
+         tout doit continuer de fonctionner sans elles. */
+      var mtCase = montant(champ(l, ['montant_chiffres', 'montant_chiffre',
+        'amount_figures', 'montant_case']));
+      var mtVerifie = montant(champ(l, ['montant_verifie', 'montant_verifié',
+        'montant_confirme', 'amount_verified']));
+      var concord = booleen(champ(l, ['montant_concordance', 'concordance',
+        'amount_match', 'montants_concordent']));
 
       /* Un bon de commande porte parfois lui aussi son total en lettres : ce
          n'est donc pas un indice de cheque. Les indices decisifs sont d'un cote
@@ -880,7 +899,13 @@
         numClient: normaliserId(noClient),
         codeAvantage: champ(l, ['code_avantage']),
         noCommande: noCommande,
-        montant: mtCheque,
+        /* La reference du cheque, du plus sur au moins sur : le recoupement de
+           l'extracteur, puis la case en chiffres, puis l'ancien champ. */
+        montant: mtVerifie != null ? mtVerifie : (mtCase != null ? mtCase : mtCheque),
+        montantCase: mtCase,
+        montantVerifie: mtVerifie,
+        montantBrut: mtCheque,
+        concordance: concord,
         total: total,
         montantArticles: montant(champ(l, ['montant_articles'])),
         sommeLettresBDC: estBDC ? sommeLettres : '',
@@ -931,6 +956,11 @@
       pr.motsNom = ensembleNom(
         ((pr.bdc && pr.bdc.nomClient) || '') + ' ' + ((pr.cheque && pr.cheque.nomRetenu) || ''));
       pr.montantCheque = pr.cheque ? pr.cheque.montant : null;
+      pr.montantCase = pr.cheque ? pr.cheque.montantCase : null;
+      pr.montantVerifie = pr.cheque ? pr.cheque.montantVerifie : null;
+      /* null quand l'extracteur ne s'est pas prononce : ne pas confondre avec false */
+      pr.concordance = pr.cheque && pr.cheque.concordance !== undefined
+        ? pr.cheque.concordance : null;
       pr.lettres = pr.cheque ? montantEnLettres(pr.cheque.sommeLettres) : { ok: false, raison: 'aucun chèque apparié' };
       pr.montantLettres = pr.lettres.ok ? pr.lettres.valeur : null;
       pr.totalBDC = pr.bdc ? pr.bdc.total : null;
@@ -1039,6 +1069,25 @@
         });
       }
 
+      /* L'extracteur signale un desaccord entre les lettres et la case en
+         chiffres. On ne le releve que si le chiffre est la SEULE source : quand la
+         case, le bon de commande et SUSI concordent, le montant est confirme trois
+         fois et l'illisibilite des lettres n'y change rien. */
+      var confirmeAilleurs = reference != null
+        && p.totalBDC != null && memeMontant(p.totalBDC, reference)
+        && s.net != null && memeMontant(s.net, reference);
+      if (p.concordance === false && !confirmeAilleurs) {
+        anomalies.push({
+          gravite: 'A VERIFIER', type: 'Lettres et chiffres discordants sur le chèque',
+          texte: 'L’extracteur signale que la somme en toutes lettres ne recoupe pas la case'
+            + ' en chiffres' + (reference != null ? ' (' + eur(reference) + ' €)' : '')
+            + (p.montantLettres != null ? ', lue ' + eur(p.montantLettres) + ' € en lettres' : '')
+            + '. Le chiffre fait référence, mais un œil humain est souhaitable.',
+          solution: 'Regarder la page ' + (p.pageCheque == null ? '?' : p.pageCheque)
+            + ' du PDF et confirmer le montant du chèque.'
+        });
+      }
+
       /* Le bon de commande colle-t-il au chèque ? Deux montants en chiffres :
          la comparaison est fiable, contrairement a celle des lettres. */
       if (p.totalBDC != null && valeurCheque != null && !memeMontant(p.totalBDC, valeurCheque)) {
@@ -1102,6 +1151,7 @@
           noCommande: (p.bdc && p.bdc.noCommande) || '',
           numClient: p.numClient || s.idClient,
           montantCheque: p.montantCheque, montantLettres: p.montantLettres,
+          montantCase: p.montantCase, concordance: p.concordance,
           sommeLettres: p.cheque ? p.cheque.sommeLettres : '',
           lettresDivergentes: lettresDivergentes,
           reference: reference,
@@ -1124,6 +1174,7 @@
         noCommande: (p.bdc && p.bdc.noCommande) || '',
         numClient: p.numClient,
         montantCheque: p.montantCheque, montantLettres: p.montantLettres,
+        montantCase: p.montantCase, concordance: p.concordance,
         sommeLettres: p.cheque ? p.cheque.sommeLettres : '',
         lettresDivergentes: p.montantLettres != null && ref != null
           && !memeMontant(p.montantLettres, ref),
@@ -1147,7 +1198,8 @@
         client: s.nom, lot: s.lot, source: s.source, ligneSusi: s.ligneFeuille,
         pages: '', pageCheque: null, pageBDC: null,
         noCommande: '', numClient: s.idClient,
-        montantCheque: null, montantLettres: null, sommeLettres: '',
+        montantCheque: null, montantLettres: null, montantCase: null,
+        concordance: null, sommeLettres: '',
         totalBDC: null, susiNet: s.net, correction: null, ecart: null,
         texte: annule
           ? 'Paiement de ' + eur(s.paiement) + ' € annulé (' + eur(s.annulation) + ' €), effet net ' + eur(s.net) + ' €.'
@@ -1167,7 +1219,8 @@
         client: '', lot: '', source: '', ligneSusi: '',
         pages: resumerPages(pagesKO), pageCheque: null, pageBDC: null,
         noCommande: '', numClient: '',
-        montantCheque: null, montantLettres: null, sommeLettres: '',
+        montantCheque: null, montantLettres: null, montantCase: null,
+        concordance: null, sommeLettres: '',
         totalBDC: null, susiNet: null, correction: null, ecart: null,
         texte: pagesKO.length + ' page(s) du PDF n\'ont pas été extraites : '
           + resumerPages(pagesKO) + '.',
@@ -1400,7 +1453,9 @@
     ['pageCheque', 'Page PDF — chèque'], ['pageBDC', 'Page PDF — bon de commande'],
     ['noCommande', 'N° commande'], ['numClient', 'N° client'],
     ['montantCheque', 'Chèque (chiffres) — RETENU'],
+    ['montantCase', 'Chèque — case en chiffres'],
     ['montantLettres', 'Chèque (lettres) — indication'],
+    ['concordanceTexte', 'Lettres = chiffres ?'],
     ['sommeLettres', 'Somme en toutes lettres (indication)'],
     ['totalBDC', 'Total bon de commande'],
     ['susiNet', 'Montant saisi SUSI'], ['correction', 'Montant corrigé'],
@@ -1812,7 +1867,10 @@
             pose(l, C.avant, cts(li.net) / 100, couleur);
             pose(l, C.ecart, (cts(ref) - cts(li.net)) / 100, couleur);
             pose(l, C.expl, 'Le montant en chiffres vaut ' + eur(ref)
-              + ' € ; SUSI avait enregistré ' + eur(li.net) + ' €.', couleur);
+              + ' € ; SUSI avait enregistré ' + eur(li.net) + ' €.'
+              + (lien.paire.concordance === false
+                 ? ' L’extracteur signale que les lettres ne recoupent pas la case'
+                   + ' en chiffres : à confirmer sur la page du chèque.' : ''), couleur);
           } else if (!lien) {
             pose(l, C.statut, 'SANS BON DE COMMANDE', couleur);
             pose(l, C.expl, 'Aucun bon de commande ne correspond dans le PDF extrait.', couleur);
@@ -2015,8 +2073,14 @@
     var b = resultat.bilan, po = resultat.pont;
 
     /* --- 1. Constats --- */
-    var MONNAIE = ['montantCheque', 'montantLettres', 'totalBDC', 'susiNet', 'correction', 'ecart'];
+    var MONNAIE = ['montantCheque', 'montantCase', 'montantLettres', 'totalBDC',
+      'susiNet', 'correction', 'ecart'];
     var PAGES = ['pageCheque', 'pageBDC', 'ligneSusi'];
+    /* « true / false » ne dit rien a un agent : on ecrit ce que cela signifie. */
+    resultat.constats.forEach(function (c) {
+      c.concordanceTexte = c.concordance === true ? 'oui'
+        : (c.concordance === false ? 'NON — à vérifier' : '');
+    });
     var constats = [COLONNES_EXPORT.map(function (c) { return cel(c[1], true); })];
     resultat.constats.forEach(function (c) {
       constats.push(COLONNES_EXPORT.map(function (col) {
@@ -2104,6 +2168,7 @@
     decoder: decoder, sansAccent: sansAccent,
     lireCSV: lireCSV, lireXLS: lireXLS, lireXLSX: lireXLSX,
     montant: montant, eur: eur, memeMontant: memeMontant, cts: cts,
+    booleen: booleen,
     montantEnLettres: montantEnLettres,
     motsNom: motsNom, estBeneficiaire: estBeneficiaire, normaliserId: normaliserId,
     lireSUSI: lireSUSI, lireExtraction: lireExtraction,
