@@ -98,6 +98,37 @@ Un champ `montant_concordance` **absent** vaut `null`, jamais `false` : « l'ext
 ne s'est pas prononcé » n'est pas « les montants ne concordent pas ». Les anciens
 exports, sans ces colonnes, continuent de fonctionner à l'identique.
 
+### La banque paie sur les lettres
+
+Cas **KORNYLO** : chiffres `29,89`, bon de commande `29,89`, SUSI `29,89` — et sur
+le chèque « Trente neuf euros et 89 Cts », soit `39,89`. Les trois sources en
+chiffres s'accordaient, donc l'outil classait **conforme**. Or si la cliente a bien
+écrit trente-neuf, la banque a crédité 39,89 € et Atlas est sous-crédité de **10 €**.
+Dire « conforme » envoyait l'agent voir ailleurs.
+
+La règle de suppression du bruit était mal choisie. Ce n'est pas *le montant est-il
+confirmé ailleurs* qui doit trancher, mais **quelle partie de la somme diverge** :
+
+| Ce qui diverge | Décision | Pourquoi |
+|---|---|---|
+| **les euros** | **toujours signalé**, `À VÉRIFIER` | ils s'écrivent en mots entiers : `trente neuf` contre `vingt neuf` n'est pas une erreur de lecture, c'est un autre montant |
+| les **centimes** seuls | signalé **si** le montant n'est pas confirmé par le bon de commande *et* SUSI | ils sont abrégés, tronqués, tantôt en chiffres tantôt en mots — `quarante huit E. quatres` se lit 48,04 quand le chèque porte 48,88 : la fin de la phrase a sauté |
+
+Dans les deux cas **aucune correction n'est proposée** : les chiffres restent la
+référence. Le constat demande qu'un œil aille voir la page, et dit quoi faire selon
+ce qu'il y trouvera.
+
+Trois cas de référence, chacun avec son test :
+
+| Client | Lettres | Chiffres | Verdict |
+|---|---|---|---|
+| KORNYLO | `Trente neuf euros et 89 Cts` → 39,89 | 29,89 | `À VÉRIFIER` — les euros diffèrent |
+| GUILLERMIN | `Vingt euros et quatre-vingt huit centimes` → 20,88 | 29,88 | `À VÉRIFIER` — 9 € en jeu |
+| DECOUFLEY | `quarante huit E. quatres` → 48,04 | 48,88 | `CONFORME` — centimes seuls, confirmé par le bon de commande et SUSI |
+
+Mesuré sur les lots réels : **0 à 1 constat par lot de 50 chèques**. La règle ne
+noie pas l'agent.
+
 ### Aucune source seule ne corrige contre deux sources qui s'accordent
 
 Relevé en production sur **BRISSON RENE** : la case du chèque est lue `387,88`, le

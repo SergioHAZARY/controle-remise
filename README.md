@@ -138,6 +138,7 @@ Elles ont toutes été apprises sur des cas réels. Chacune a un test de régres
 | **Le montant en chiffres fait foi ; les lettres sont une indication** | un chèque de 48,88 € dont l'OCR a rendu `quarante huit E. quatres`, lu 48,04 € — l'outil proposait de corriger une saisie juste |
 | **La case en chiffres du chèque prime sur `amount`** | un chèque de 64,87 € dont les « 87 cts » manuscrits n'ont pas été lus |
 | **Aucune source seule ne corrige contre deux sources concordantes** | une case lue `387,88` quand le bon de commande et SUSI disaient tous deux `38,88` — 349 € d'erreur évités |
+| **La banque paie sur les lettres : un désaccord sur les euros n'est jamais « conforme »** | un chèque de 29,89 € portant « Trente neuf euros et 89 Cts » — 10 € possiblement crédités en trop |
 | **Le nom du client vient du bon de commande, jamais du chèque** | un chèque porte le **titulaire du compte** : `MME COFFIN ARLETTE OU MME CATHERINE DELACOTTE` |
 | **L'identité du bon de commande prime dans le rapprochement** | un chèque au nom de M. BERTRAND rapprochait M. ZOLTANESCU d'une « BERTRAND ANNIE » |
 | **Les montants se comptent en centimes entiers** | 50 × 48,88 en flottants donnait 2 444,000000000003 |

@@ -1140,15 +1140,61 @@
         && memeMontant(p.totalBDC, s.net);
       var chiffreDouteux = accordBDCSusi && reference != null
         && !memeMontant(reference, s.net);
-
-      /* L'extracteur signale un desaccord entre les lettres et la case en
-         chiffres. On ne le releve que si le chiffre est la SEULE source : quand la
-         case, le bon de commande et SUSI concordent, le montant est confirme trois
-         fois et l'illisibilite des lettres n'y change rien. */
+      /* Le montant est-il confirme par deux autres sources que le cheque ? Cela
+         sert aux deux garde-fous qui suivent, donc on le calcule ici — l'utiliser
+         avant son `var` le laissait a `undefined`, et la condition passait
+         toujours. */
       var confirmeAilleurs = reference != null
         && p.totalBDC != null && memeMontant(p.totalBDC, reference)
         && s.net != null && memeMontant(s.net, reference);
-      if (p.concordance === false && !confirmeAilleurs && !chiffreDouteux) {
+
+      /* LA BANQUE PAIE SUR LES LETTRES.
+         Quand la somme en toutes lettres se lit NETTEMENT — aucun mot inconnu, les
+         centimes lus — et qu'elle dit autre chose que les chiffres, ce n'est jamais
+         « conforme », meme si le bon de commande et SUSI s'accordent avec les
+         chiffres : c'est peut-etre la banque qui a credite autre chose. On ne
+         corrige pas pour autant, les chiffres restent la reference ; on demande
+         qu'un oeil aille voir la page. */
+      var lettresNettes = p.lettres && p.lettres.ok
+        && p.lettres.confiance === 'haute';
+      var ecartLettres = (p.montantLettres != null && reference != null)
+        ? (cts(p.montantLettres) - cts(reference)) / 100 : null;
+
+      /* La partie EUROS s'ecrit en mots entiers : un mot different n'est pas une
+         erreur de lecture, c'est un montant different. La partie CENTIMES est
+         abregee, tronquee, tantot en chiffres tantot en mots — notre lecture y est
+         fragile. On signale donc toujours un desaccord sur les euros, et un
+         desaccord sur les seuls centimes uniquement si le montant n'est pas
+         confirme par ailleurs. */
+      var memeEuros = p.montantLettres != null && reference != null
+        && Math.trunc(cts(p.montantLettres) / 100) === Math.trunc(cts(reference) / 100);
+      var lettresAsignaler = lettresNettes && ecartLettres != null
+        && cts(ecartLettres) !== 0 && (!memeEuros || !confirmeAilleurs);
+
+      if (lettresAsignaler) {
+        anomalies.push({
+          gravite: 'A VERIFIER',
+          type: memeEuros ? 'Centimes en lettres différents des chiffres'
+                          : 'Somme en lettres différente des chiffres',
+          texte: 'Le chèque porte ' + eur(reference) + ' € en chiffres, mais la somme'
+            + ' en toutes lettres se lit nettement « '
+            + ((p.cheque && p.cheque.sommeLettres) || '') + ' », soit '
+            + eur(p.montantLettres) + ' €. La banque paie sur les lettres :'
+            + ' un écart de ' + eur(Math.abs(ecartLettres)) + ' € est possible.',
+          solution: 'Regarder la page ' + (p.pageCheque == null ? '?' : p.pageCheque)
+            + ' du PDF. Si le chèque porte bien ' + eur(p.montantLettres)
+            + ' € en lettres, la banque a crédité ce montant et c’est SUSI qu’il faut'
+            + ' corriger ; si les lettres ont été mal lues, il n’y a rien à faire.'
+        });
+      }
+
+      /* L'extracteur signale un desaccord entre les lettres et la case en
+         chiffres, mais notre lecture des lettres est DOUTEUSE : c'est alors notre
+         lecture qui est en cause, pas le client. On ne le releve que si le chiffre
+         est la seule source — quand la case, le bon de commande et SUSI concordent,
+         le montant est confirme trois fois. */
+      if (p.concordance === false && !confirmeAilleurs && !chiffreDouteux
+          && !lettresAsignaler) {
         anomalies.push({
           gravite: 'A VERIFIER', type: 'Lettres et chiffres discordants sur le chèque',
           texte: 'L’extracteur signale que la somme en toutes lettres ne recoupe pas la case'
