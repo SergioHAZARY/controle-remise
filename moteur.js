@@ -655,14 +655,23 @@
     var entier = composer(gauche);
     if (!entier.connus) return { ok: false, raison: 'partie en euros illisible', inconnus: entier.inconnus };
 
-    /* Centimes : soit en chiffres (« 88c », « 82 cts »), soit en lettres. */
+    /* CENTIMES : LES MOTS D'ABORD, LES CHIFFRES ENSUITE.
+       Une somme en toutes lettres s'ecrit en mots ; les chiffres n'apparaissent a
+       leur place que lorsque les mots manquent. Chercher les chiffres en premier
+       faisait lire « quatre vingt cinq 05 » comme 05 — le « 05 » etant un parasite
+       de l'OCR — alors que les mots disaient 85. */
     var cent = 0, centLu = false, incoCent = [];
-    var chiffres = droite.join(' ').match(/\d{1,2}/);
-    if (chiffres) { cent = +chiffres[0]; centLu = true; }
-    else {
-      var motsCent = droite.filter(function (m) { return !estMot(m, MOTS_CENT); });
-      var c = composer(motsCent);
-      if (c.connus) { cent = c.valeur; centLu = true; incoCent = c.inconnus; }
+    var motsCent = droite.filter(function (m) { return !estMot(m, MOTS_CENT); });
+    var enMots = composer(motsCent);
+    if (enMots.connus) {
+      cent = enMots.valeur; centLu = true; incoCent = enMots.inconnus;
+    } else {
+      var chiffres = droite.join(' ').match(/\d{1,2}/);
+      if (chiffres) { cent = +chiffres[0]; centLu = true; }
+      /* Aucun mot connu, aucun chiffre : les centimes n'ont pas ete lus. Les mots
+         illisibles comptent alors parmi les inconnus — c'est ce qui abaisse la
+         confiance et empeche de presenter ce montant comme une lecture. */
+      else incoCent = enMots.inconnus;
     }
     if (cent > 99) { cent = cent % 100; }
 
@@ -673,6 +682,8 @@
       ok: true,
       valeur: entier.valeur + cent / 100,
       centimesLus: centLu,
+      /* Les centimes lus en mots ou en chiffres : la nuance sert a expliquer. */
+      centimesEnMots: centLu && enMots.connus > 0,
       inconnus: inconnus,
       confiance: inconnus.length === 0 ? (centLu ? 'haute' : 'moyenne') : 'basse'
     };
@@ -1119,7 +1130,10 @@
          qu'une indication ; on ne cree aucun constat quand elle diverge. */
       var valeurCheque = p.montantCheque;
       var reference = valeurRetenue(p);
-      var lettresDivergentes = p.montantLettres != null && reference != null
+      /* Comparer aux chiffres un montant dont les centimes n'ont pas ete lus, c'est
+         afficher notre propre lacune comme un desaccord du client. */
+      var lettresCompletes = p.lettres && p.lettres.ok && p.lettres.centimesLus;
+      var lettresDivergentes = lettresCompletes && reference != null
         && !memeMontant(p.montantLettres, reference);
 
       if (reference == null) {
@@ -1156,7 +1170,7 @@
          corrige pas pour autant, les chiffres restent la reference ; on demande
          qu'un oeil aille voir la page. */
       var lettresNettes = p.lettres && p.lettres.ok
-        && p.lettres.confiance === 'haute';
+        && p.lettres.centimesLus && p.lettres.confiance === 'haute';
       var ecartLettres = (p.montantLettres != null && reference != null)
         ? (cts(p.montantLettres) - cts(reference)) / 100 : null;
 
@@ -1286,7 +1300,10 @@
           texte: 'Chèque, bon de commande et SUSI concordent à ' + eur(reference) + ' €.'
             + (lettresDivergentes
                ? ' La somme en toutes lettres a été lue ' + eur(p.montantLettres)
-                 + ' € : indication seulement, non retenue.' : ''),
+                 + ' € : indication seulement, non retenue.'
+               : (p.lettres && p.lettres.ok && !p.lettres.centimesLus
+                  ? ' Les centimes de la somme en toutes lettres n’ont pas pu être lus.'
+                  : '')),
           solution: ''
         });
       }
@@ -1308,6 +1325,7 @@
           montantCase: p.montantCase, concordance: p.concordance,
           sommeLettres: p.cheque ? p.cheque.sommeLettres : '',
           lettresDivergentes: lettresDivergentes,
+          lettresCentimesLus: !!(p.lettres && p.lettres.centimesLus),
           reference: reference,
           totalBDC: p.totalBDC, susiNet: s.net,
           correction: correction, ecart: ecart,
@@ -1332,8 +1350,9 @@
         montantCheque: p.montantCheque, montantLettres: p.montantLettres,
         montantCase: p.montantCase, concordance: p.concordance,
         sommeLettres: p.cheque ? p.cheque.sommeLettres : '',
-        lettresDivergentes: p.montantLettres != null && ref != null
+        lettresDivergentes: p.lettres && p.lettres.centimesLus && ref != null
           && !memeMontant(p.montantLettres, ref),
+        lettresCentimesLus: !!(p.lettres && p.lettres.centimesLus),
         reference: ref,
         totalBDC: p.totalBDC, susiNet: null, correction: ref, ecart: null,
         texte: 'Ce client figure dans le PDF' + (ref != null ? ' pour ' + eur(ref) + ' €' : '')

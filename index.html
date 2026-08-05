@@ -984,9 +984,13 @@ function rendreConstat(c) {
      87 cts » — parce que c'est cela que l'agent compare a l'image du cheque. Le
      nombre que nous en tirons passe en mention, avec le marqueur de divergence. */
   /* eur() ajoute deja le symbole : le remettre donnait « lue 43,87 € € ». */
-  indication(dlCheque, 'En lettres',
-             (c.montantLettres == null ? 'non lue' : 'lue ' + eur(c.montantLettres))
-               + ' — indication, hors calcul',
+  /* Quand les centimes n'ont pas ete lus, annoncer « lue 37,00 € » ferait passer
+     notre lacune pour une lecture. On le dit. */
+  var noteLettres = c.montantLettres == null ? 'non lue'
+    : (c.lettresCentimesLus === false
+       ? 'euros lus, centimes illisibles'
+       : 'lue ' + eur(c.montantLettres));
+  indication(dlCheque, 'En lettres', noteLettres + ' — indication, hors calcul',
              c.sommeLettres || (c.montantLettres == null ? '' : eur(c.montantLettres)),
              c.lettresDivergentes ? '≠ chiffres' : '');
   /* Le recoupement fait par l'extracteur, qui voit l'image du cheque — un avis

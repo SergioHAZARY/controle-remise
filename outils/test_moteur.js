@@ -1008,6 +1008,82 @@ verifie('sans rien à traiter, la feuille l’écrit',
         fvVide.length === 2 && /RIEN À VÉRIFIER/.test(fvVide[1][0].texte),
         fvVide.length + ' lignes');
 
+/* ---------- 17. Les centimes : les mots avant les chiffres ----------
+   Deux cas releves en production.
+
+   LHUILIER « Cent deux euros quatre vingt cinq 05 » — les MOTS disent quatre-vingt
+   cinq, soit 85, et le cheque porte 102,85. Le lecteur cherchait d'abord des
+   CHIFFRES dans la partie centimes et tombait sur le « 05 » parasite de l'OCR. Or
+   une somme en toutes lettres s'ecrit en mots : les chiffres n'y valent qu'a defaut.
+
+   BORGNA « Trente Sept euros Poctus » — « Poctus » est illisible, les centimes n'ont
+   PAS ete lus. Rendre 37,00 avec la mention « != chiffres » affichait notre lacune
+   comme un desaccord du client. */
+console.log('\n== Les centimes : les mots avant les chiffres ==');
+
+const lu = t => AFM.montantEnLettres(t);
+
+const lLHU = lu('Cent deux euros quatre vingt cinq 05');
+verifie('LHUILIER : les mots l’emportent sur le « 05 » parasite — 102,85 €',
+        lLHU.ok && AFM.memeMontant(lLHU.valeur, 102.85), AFM.eur(lLHU.valeur));
+verifie('LHUILIER : les centimes sont bien lus, et en mots',
+        lLHU.centimesLus === true && lLHU.centimesEnMots === true,
+        lLHU.centimesLus + ' / ' + lLHU.centimesEnMots);
+
+const lBOR = lu('Trente Sept euros Poctus');
+verifie('BORGNA : les centimes ne sont PAS déclarés lus',
+        lBOR.centimesLus === false, String(lBOR.centimesLus));
+verifie('BORGNA : le mot illisible compte parmi les inconnus',
+        lBOR.inconnus.indexOf('poctus') >= 0, JSON.stringify(lBOR.inconnus));
+verifie('BORGNA : la confiance tombe à « basse »',
+        lBOR.confiance === 'basse', lBOR.confiance);
+
+/* Les centimes en chiffres restent lus quand aucun mot ne les porte. */
+[['Trente sept euros 88c', 37.88], ['cent quarante deux euro 82/cts', 142.82],
+ ['soixante quatre Euro 86 ct', 64.86], ['cent quatre vingt euros 50', 180.50],
+ ['Quatre vingt onze Euros 93 centimes', 91.93], ['Trente neuf euros et 89 Cts', 39.89]
+].forEach(([t, a]) => {
+  const r = lu(t);
+  verifie('les chiffres valent encore à défaut de mots : « ' + t.slice(0, 34) + '… » = '
+            + a.toFixed(2),
+          r.ok && AFM.memeMontant(r.valeur, a) && r.centimesLus === true,
+          AFM.eur(r.valeur));
+});
+
+/* Et dans les constats : une lacune n'est plus un desaccord. */
+const susiC = [AFM.lireSUSI(
+  AFM.lireXLS(new Uint8Array(fs.readFileSync(
+    path.join(racine, 'cp afm', '09072026FR ATLAS III FID 50CH12 SUSI.xls')))),
+  '09072026FR ATLAS III FID 50CH12 SUSI.xls')];
+
+[['LHUILIER', 'Cent deux euros quatre vingt cinq 05', '102,85 €', '102.85',
+  '3;;Atlas For Men', '4;0018433071;Madame Annette LHUILIER'],
+ ['BORGNA', 'Trente Sept euros Poctus', '37,78 €', '37.78',
+  '49;;Atlas For Men', '50;0015770410;Madame Caroline BORGNA']
+].forEach(([nom, lettres, caseTxt, mt, pCheque, pBDC]) => {
+  const csvC = [ENTX,
+    pCheque + ';;cheque;BQ;900;;' + lettres + ';' + caseTxt + ';' + mt + ';false;;;',
+    pBDC + ';' + mt + ';BON DE COMMANDE;;;;;;;;[{"a":1}];;'
+  ].join('\r\n');
+  const rC = AFM.controler(AFM.lireExtraction(AFM.lireCSV(csvC)), susiC);
+  const cC = rC.constats.filter(c => new RegExp(nom, 'i').test(c.client)
+    && c.pageCheque != null)[0];
+  verifie(nom + ' : le constat est CONFORME',
+          cC && cC.gravite === 'CONFORME', cC ? cC.gravite + ' — ' + cC.type : 'absent');
+  if (nom === 'BORGNA') {
+    verifie('BORGNA : aucune divergence n’est affichée sur une lecture incomplète',
+            cC && cC.lettresDivergentes === false && cC.lettresCentimesLus === false,
+            cC ? cC.lettresDivergentes + ' / ' + cC.lettresCentimesLus : '');
+    verifie('BORGNA : le constat dit que les centimes n’ont pas été lus',
+            cC && /centimes de la somme en toutes lettres n’ont pas pu être lus/.test(cC.texte),
+            cC ? cC.texte : '');
+  } else {
+    verifie('LHUILIER : plus aucune mention de divergence, la lecture est juste',
+            cC && cC.lettresDivergentes === false,
+            cC ? String(cC.lettresDivergentes) : '');
+  }
+});
+
 /* ---------- Bilan ---------- */
 console.log('\n== Bilan produit par le moteur ==');
 const b = res.bilan;
