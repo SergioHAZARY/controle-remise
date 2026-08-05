@@ -12,3 +12,16 @@
 # Liens et caches d'outils
 .vercel
 node_modules/
+
+# ============================================================
+#  Le depot porte tout le projet, mais Vercel n'en sert que le site.
+#  Ce qui n'est pas envoye ne peut pas etre servi : le code Python, la
+#  documentation qui cite des clients et la source de l'extracteur restent
+#  donc hors du deploiement, alors meme qu'ils sont dans le depot.
+# ============================================================
+outils/
+docs/
+local/
+n8n/
+extracteur/
+README.md

@@ -1780,7 +1780,8 @@
      d'une cellule ; on les nomme pour ne pas ecrire des chiffres nus partout. */
   var ST = {
     texte: 0, gras: 1, nombre: 2, grasNombre: 3, entete: 4,
-    rougeT: 5, rougeN: 6, vertT: 7, vertN: 8, totalT: 9, totalN: 10
+    rougeT: 5, rougeN: 6, vertT: 7, vertN: 8, totalT: 9, totalN: 10,
+    ocreT: 11, ocreN: 12, bleuT: 13, bleuN: 14
   };
   var PAIRE = {
     '':       [ST.texte, ST.nombre],
@@ -1788,7 +1789,17 @@
     entete:   [ST.entete, ST.entete],
     rouge:    [ST.rougeT, ST.rougeN],
     vert:     [ST.vertT, ST.vertN],
-    total:    [ST.totalT, ST.totalN]
+    total:    [ST.totalT, ST.totalN],
+    ocre:     [ST.ocreT, ST.ocreN],
+    bleu:     [ST.bleuT, ST.bleuN]
+  };
+
+  /** La teinte d'une ligne selon sa gravite : la meme que dans la page, pour que
+   *  l'agent reconnaisse d'un coup d'oeil ce qu'il a devant lui. */
+  var TEINTE = {
+    'CORRECTION': 'rouge', 'NON SAISI': 'rouge',
+    'A ARBITRER': 'ocre', 'A REEXTRAIRE': 'ocre',
+    'A VERIFIER': 'bleu', 'CONFORME': 'vert'
   };
 
   /** Une cellule qui porte un ENTIER — un numero de page, un compte. Les styles
@@ -1818,7 +1829,7 @@
     + '<font><b/><sz val="11"/><name val="Calibri"/></font></fonts>'
     /* 0 aucun, 1 gray125 (exige par le format), 2 khaki d'en-tete,
        3 rouge pale, 4 vert pale, 5 orange de total */
-    + '<fills count="6">'
+    + '<fills count="8">'
     + '<fill><patternFill patternType="none"/></fill>'
     + '<fill><patternFill patternType="gray125"/></fill>'
     + '<fill><patternFill patternType="solid"><fgColor rgb="FFD8D0A0"/>'
@@ -1829,6 +1840,10 @@
     + '<bgColor indexed="64"/></patternFill></fill>'
     + '<fill><patternFill patternType="solid"><fgColor rgb="FFFFC000"/>'
     + '<bgColor indexed="64"/></patternFill></fill>'
+    + '<fill><patternFill patternType="solid"><fgColor rgb="FFFBE8C8"/>'
+    + '<bgColor indexed="64"/></patternFill></fill>'
+    + '<fill><patternFill patternType="solid"><fgColor rgb="FFDDE9F7"/>'
+    + '<bgColor indexed="64"/></patternFill></fill>'
     + '</fills>'
     + '<borders count="2"><border/>'
     + '<border><left style="thin"><color rgb="FFB0B0B0"/></left>'
@@ -1836,7 +1851,7 @@
     + '<top style="thin"><color rgb="FFB0B0B0"/></top>'
     + '<bottom style="thin"><color rgb="FFB0B0B0"/></bottom></border></borders>'
     + '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
-    + '<cellXfs count="11">'
+    + '<cellXfs count="15">'
     + '<xf numFmtId="0" fontId="0" fillId="0" borderId="1" applyBorder="1"/>'
     + '<xf numFmtId="0" fontId="1" fillId="0" borderId="1" applyFont="1" applyBorder="1"/>'
     + '<xf numFmtId="164" fontId="0" fillId="0" borderId="1" applyNumberFormat="1" applyBorder="1"/>'
@@ -1854,6 +1869,12 @@
     + ' applyBorder="1"/>'
     + '<xf numFmtId="164" fontId="1" fillId="5" borderId="1" applyNumberFormat="1"'
     + ' applyFont="1" applyFill="1" applyBorder="1"/>'
+    + '<xf numFmtId="0" fontId="0" fillId="6" borderId="1" applyFill="1" applyBorder="1"/>'
+    + '<xf numFmtId="164" fontId="0" fillId="6" borderId="1" applyNumberFormat="1"'
+    + ' applyFill="1" applyBorder="1"/>'
+    + '<xf numFmtId="0" fontId="0" fillId="7" borderId="1" applyFill="1" applyBorder="1"/>'
+    + '<xf numFmtId="164" fontId="0" fillId="7" borderId="1" applyNumberFormat="1"'
+    + ' applyFill="1" applyBorder="1"/>'
     + '</cellXfs>'
     + '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>'
     + '</styleSheet>';
@@ -2231,7 +2252,81 @@
     }).join('\r\n');
   }
 
-  /** Le classeur complet du controle : cinq feuilles, tout le resultat. */
+
+  /* ================================================================
+     11 quater. L'onglet « Vérification » — la liste de travail
+     ----------------------------------------------------------------
+     Une ligne par constat a traiter, et tout ce que le panneau de detail affiche
+     dans la page : ou regarder, quel est le probleme, comment le resoudre, et ce
+     que dit chaque source. Les CONFORMES n'y figurent pas — une liste de travail
+     qui contient ce qui n'a rien a faire n'est plus une liste de travail.
+     ================================================================ */
+
+  var COLONNES_VERIF = [
+    ['gravite', 'Gravité'],
+    ['type', 'Problème rencontré'],
+    ['client', 'Client — nom complet (bon de commande)'],
+    ['lot', 'Lot SUSI'],
+    ['ligneSusi', 'Ligne SUSI'],
+    ['pageCheque', 'Page PDF — chèque'],
+    ['pageBDC', 'Page PDF — bon de commande'],
+    ['reference', 'Montant de référence (€)'],
+    ['texte', 'Constat'],
+    ['solution', 'Comment le résoudre'],
+    ['montantCase', 'Chèque — case en chiffres'],
+    ['montantCheque', 'Chèque — en chiffres, retenu'],
+    ['sommeLettres', 'Chèque — somme en toutes lettres'],
+    ['montantLettres', 'Chèque — lettres converties (€)'],
+    ['concordanceTexte', 'Lettres = chiffres ?'],
+    ['totalBDC', 'Bon de commande — total (€)'],
+    ['noCommande', 'N° commande'],
+    ['numClient', 'N° client'],
+    ['clientSusi', 'Nom dans SUSI'],
+    ['clientCheque', 'Nom porté par le chèque (titulaire du compte)'],
+    ['susiNet', 'Montant saisi dans SUSI (€)'],
+    ['correction', 'Montant corrigé (€)'],
+    ['ecart', 'Écart (€)'],
+    ['source', 'Fichier SUSI']
+  ];
+
+  var VERIF_MONNAIE = ['reference', 'montantCase', 'montantCheque', 'montantLettres',
+    'totalBDC', 'susiNet', 'correction', 'ecart'];
+  var VERIF_ENTIERS = ['pageCheque', 'pageBDC', 'ligneSusi'];
+
+  /** « true » et « false » ne disent rien a un agent : on ecrit ce que cela veut
+   *  dire, et ce que cela lui demande. */
+  function concordanceEnMots(c) {
+    if (c.concordance === true) return 'oui';
+    if (c.concordance === false) return 'NON — à vérifier';
+    return '';
+  }
+
+  function feuilleVerification(resultat) {
+    var lignes = [COLONNES_VERIF.map(function (c) { return cel(c[1], true); })];
+    var aTraiter = resultat.constats.filter(function (c) {
+      return c.gravite !== 'CONFORME';
+    });
+    aTraiter.forEach(function (c) {
+      var teinte = TEINTE[c.gravite] || '';
+      lignes.push(COLONNES_VERIF.map(function (col) {
+        var v = col[0] === 'concordanceTexte' ? concordanceEnMots(c) : c[col[0]];
+        if (VERIF_MONNAIE.indexOf(col[0]) >= 0) {
+          return v == null || v === '' ? cc('', teinte) : cc(cts(v) / 100, teinte);
+        }
+        if (VERIF_ENTIERS.indexOf(col[0]) >= 0) return ce(v, teinte);
+        return cc(v == null ? '' : v, teinte);
+      }));
+    });
+    if (aTraiter.length === 0) {
+      var l = COLONNES_VERIF.map(function () { return cc('', 'vert'); });
+      l[0] = cc('RIEN À VÉRIFIER', 'vert');
+      l[8] = cc('Toutes les lignes concordent : chèque, bon de commande et SUSI.', 'vert');
+      lignes.push(l);
+    }
+    return lignes;
+  }
+
+  /** Le classeur complet du controle : six feuilles, tout le resultat. */
   function exporterXLSX(resultat, susi) {
     var b = resultat.bilan, po = resultat.pont;
 
@@ -2239,11 +2334,7 @@
     var MONNAIE = ['montantCheque', 'montantCase', 'montantLettres', 'totalBDC',
       'susiNet', 'correction', 'ecart'];
     var PAGES = ['pageCheque', 'pageBDC', 'ligneSusi'];
-    /* « true / false » ne dit rien a un agent : on ecrit ce que cela signifie. */
-    resultat.constats.forEach(function (c) {
-      c.concordanceTexte = c.concordance === true ? 'oui'
-        : (c.concordance === false ? 'NON — à vérifier' : '');
-    });
+    resultat.constats.forEach(function (c) { c.concordanceTexte = concordanceEnMots(c); });
     var constats = [COLONNES_EXPORT.map(function (c) { return cel(c[1], true); })];
     resultat.constats.forEach(function (c) {
       constats.push(COLONNES_EXPORT.map(function (col) {
@@ -2317,6 +2408,8 @@
     return classeurXLSX([
       { nom: 'SUSI corrigé', lignes: gs.grille,
         options: { figer: gs.enteteDetail, entete: gs.enteteDetail } },
+      /* Juste apres le livrable : la liste de ce qu'il reste a faire. */
+      { nom: 'Vérification', lignes: feuilleVerification(resultat) },
       { nom: 'Constats', lignes: constats },
       { nom: 'Écart des totaux', lignes: pont },
       { nom: 'Clients non saisis', lignes: nonSaisis },
@@ -2338,6 +2431,7 @@
     lireSUSI: lireSUSI, lireExtraction: lireExtraction, nomClient: nomClient,
     rapprocher: rapprocher, controler: controler,
     exporterCSV: exporterCSV, exporterXLSX: exporterXLSX,
+    feuilleVerification: feuilleVerification, COLONNES_VERIF: COLONNES_VERIF,
     exporterSusiCSV: exporterSusiCSV, grilleSusiCorrige: grilleSusiCorrige,
     resumerPages: resumerPages,
     valeurRetenue: valeurRetenue,

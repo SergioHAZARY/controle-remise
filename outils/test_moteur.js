@@ -1,0 +1,1084 @@
+/* Tests du moteur, sous Node. Lit les VRAIS exports SUSI du projet et un extrait
+ * de la sortie de l'extracteur PDF, puis verifie que les constats tombent juste.
+ *
+ *   node site/test_moteur.js
+ */
+'use strict';
+/* Le test du classeur utilise `await` : tout le fichier tourne donc dans une
+   fonction asynchrone, appelee en fin de script. */
+const fs = require('fs');
+const path = require('path');
+const AFM = require(require('fs').existsSync(require('path').join(__dirname, 'moteur.js'))
+  ? './moteur.js' : '../moteur.js');
+
+/* Les donnees ne sont pas dans le depot : on remonte jusqu'au dossier qui
+   contient « cp afm ». Sans lui, les tests qui lisent les vrais exports SUSI
+   ne peuvent pas tourner — et un test sur des donnees inventees ne prouverait
+   rien sur un format binaire. */
+const racine = (function () {
+  let d = __dirname;
+  for (let i = 0; i < 4; i++) {
+    if (fs.existsSync(path.join(d, 'cp afm'))) return d;
+    d = path.join(d, '..');
+  }
+  return path.join(__dirname, '..');
+})();
+let echecs = 0, reussis = 0;
+
+function verifie(libelle, condition, detail) {
+  if (condition) { reussis++; console.log('  ok   ' + libelle); }
+  else { echecs++; console.log('  ECHEC ' + libelle + (detail ? '  -> ' + detail : '')); }
+}
+
+/* ---------- 1. Montants en lettres ---------- */
+console.log('\n== Montants ecrits en lettres ==');
+[
+  ['cinquante neuf euros et soixante dix sept', 59.77],
+  ['Trente sept euros 88c', 37.88],
+  ['quarantes six euros et quatres vingt huits centimes', 46.88],
+  ['Soixante cinq Euro quarante huit', 65.48],
+  ['Trente neuf euro quatre Vingt Huit', 39.88],
+  ['Vingt six EUROS quatre vingt huit centimes', 26.88],
+  ['soixante quatre Euro 86 ct', 64.86],
+  ['Quarante Euros 87 centimes', 40.87],
+  ['cinquante euros et 87 centimes', 50.87],
+  ['Quarante sept euros et quatre Vingt huit centimes', 47.88],
+  ['Vingt euros et quatre-vingt huit centimes', 20.88],
+  ['trente et un Euro quatre Vingt Neuf centime', 31.89],
+  ['Dix sept euros quatre-vingt neuf centimes', 17.89],
+  ['QUARANTE DEUX FURS et 88 ccNTiMES', 42.88],
+  ['cent quarante deux euro 82/cts', 142.82],
+  ['Quatre vingt onze Euros 93 centimes', 91.93],
+  ['Trente Cing Euros quatre vingt Huit Centimes', 35.88],
+  ['soixante euros et quatre vingt six centimes', 60.86],
+  ['trente quatre euros 88 contimes', 34.88],
+  ['Trente quatre euros et vingt huit', 34.28],
+  ['trente trois euros 87 centimes', 33.87],
+  ['deux cent trente euros', 230.00],
+  ['cent quatre vingt euros 50', 180.50]
+].forEach(([texte, attendu]) => {
+  const r = AFM.montantEnLettres(texte);
+  verifie('« ' + texte.slice(0, 46) + ' » = ' + attendu.toFixed(2),
+          r.ok && Math.abs(r.valeur - attendu) < 0.005,
+          r.ok ? 'lu ' + r.valeur.toFixed(2) : r.raison);
+});
+verifie('« trauti siz Euro 98 » declare illisible', !AFM.montantEnLettres('trauti siz Euro 98').ok
+        || AFM.montantEnLettres('trauti siz Euro 98').confiance === 'basse');
+
+/* ---------- 2. Montants en chiffres ---------- */
+console.log('\n== Montants ecrits en chiffres ==');
+[['2,457.96', 2457.96], ['31,83 €', 31.83], ['59,77', 59.77], ['33,87€', 33.87],
+ ['46.88', 46.88], ['65.78€', 65.78], ['26,93 €', 26.93], ['1 234,56', 1234.56]
+].forEach(([t, a]) => verifie(t + ' = ' + a, Math.abs(AFM.montant(t) - a) < 0.005,
+                              'lu ' + AFM.montant(t)));
+
+/* ---------- 3. Beneficiaire vs client ---------- */
+console.log('\n== Nom du client sur le cheque ==');
+['Atlas 111', 'ATLAS FORMEN', 'Atlas For Hen', 'Athas Formen', 'Atlas for Men Ill',
+ 'D\'ATLAS', 'ATLAS M', 'DIAtlas', 'Atlas W'
+].forEach(n => verifie('« ' + n + ' » reconnu comme beneficiaire', AFM.estBeneficiaire(n)));
+['MME CATHERINE DAUMARK', 'M ET MME JEAN MASALA', 'CAULOT PIERRE'
+].forEach(n => verifie('« ' + n + ' » reconnu comme client', !AFM.estBeneficiaire(n)));
+
+/* ---------- 4. Lecture des vrais exports SUSI ---------- */
+console.log('\n== Exports SUSI reels (.xls BIFF8) ==');
+const fichiersSusi = [
+  '09072026FR ATLAS III FID 50CH22 SUSI 1.xls',
+  '09072026FR ATLAS III FID 50CH22 SUSI 2.xls'
+];
+const susi = fichiersSusi.map(f => {
+  const octets = fs.readFileSync(path.join(racine, 'cp afm', f));
+  const feuilles = AFM.lireXLS(new Uint8Array(octets));
+  return AFM.lireSUSI(feuilles, f);
+});
+verifie('SUSI 1 : 48 lignes de detail', susi[0].lignes.length === 48, susi[0].lignes.length + ' lues');
+verifie('SUSI 1 : lot P275075', susi[0].enteteLot.lot === 'P275075', susi[0].enteteLot.lot);
+verifie('SUSI 2 : lot P276249', susi[1].enteteLot.lot === 'P276249', susi[1].enteteLot.lot);
+verifie('accents conserves', susi[0].lignes.some(l => /É|È|Ê/.test(l.nom)),
+        susi[0].lignes.map(l => l.nom).slice(0, 4).join(' | '));
+const masala = susi[0].lignes.filter(l => /MASALA/i.test(l.nom))[0];
+verifie('MASALA lu a 37,88 €', masala && Math.abs(masala.net - 37.88) < 0.005,
+        masala ? String(masala.net) : 'absent');
+verifie('N° client MASALA normalise', masala && masala.idClient === '14157479', masala && masala.idClient);
+const totalSusi = susi[0].lignes.reduce((a, l) => a + l.net, 0);
+verifie('somme SUSI 1 = 2 457,96 € (le total du lot)', Math.abs(totalSusi - 2457.96) < 0.02,
+        totalSusi.toFixed(2));
+
+/* ---------- 5. Extraction PDF ---------- */
+console.log('\n== Extraction PDF ==');
+const csv = AFM.lireCSV(AFM.decoder(fs.readFileSync(path.join(__dirname, 'extraction_essai.csv'))));
+verifie('CSV : 40 colonnes', csv.entetes.length === 40, String(csv.entetes.length));
+verifie('CSV : accents lus', csv.lignes.some(l => /Chèque/.test(l.payment_method)));
+const ex = AFM.lireExtraction(csv);
+verifie('14 paires (14 cheques, 13 bons de commande)', ex.paires.length === 14, String(ex.paires.length));
+verifie('page 24 classee bon de commande malgre sa somme en lettres',
+        ex.pages.filter(p => p.page === 24)[0].nature === 'bdc',
+        ex.pages.filter(p => p.page === 24)[0].nature);
+verifie('3 pages en echec detectees', ex.erreurs.length === 3, String(ex.erreurs.length));
+const pMasala = ex.paires.filter(p => /MASALA/i.test(p.nom))[0];
+verifie('paire MASALA : pages 1 et 2', pMasala && pMasala.pages.join('/') === '1/2',
+        pMasala && pMasala.pages.join('/'));
+const pDaumark = ex.paires.filter(p => /DAUMARK/i.test(p.nom))[0];
+verifie('DAUMARK retrouve malgre « Atlas 111 » sur le cheque', !!pDaumark);
+verifie('LEMOINE reste orphelin (aucun bon de commande)',
+        ex.paires.some(p => /LEMOINE/i.test(p.nom) && !p.bdc));
+
+/* ---------- 6. Controles ---------- */
+console.log('\n== Controles et corrections ==');
+const res = AFM.controler(ex, susi);
+const par = t => res.constats.filter(c => c.type === t);
+const pour = n => res.constats.filter(c => new RegExp(n, 'i').test(c.client));
+
+/* La regle : les CHIFFRES font foi. Un desaccord entre les lettres et les
+   chiffres ne produit plus aucun constat — les lettres sont une indication. */
+verifie('aucun constat « Chèque incohérent » ne subsiste',
+        par('Chèque incohérent').length === 0);
+verifie('aucun constat « Bon de commande incohérent » ne subsiste',
+        par('Bon de commande incohérent').length === 0);
+verifie('GUILLERMIN : correction vers 29,88 € (les chiffres), pas 20,88 € (les lettres)',
+        pour('GUILLERMIN').some(c => c.correction != null
+          && Math.abs(c.correction - 29.88) < 0.005),
+        pour('GUILLERMIN').map(c => c.type + '→' + c.correction).join(', '));
+verifie('GUILLERMIN : la somme en lettres est conservee, marquee divergente',
+        pour('GUILLERMIN').some(c => c.lettresDivergentes === true
+          && Math.abs(c.montantLettres - 20.88) < 0.005),
+        pour('GUILLERMIN').map(c => c.montantLettres).join(', '));
+verifie('BRESSAND : bon de commande 64,88 vs cheque 64,86',
+        pour('BRESSAND').some(c => c.type === 'Bon de commande ≠ chèque'),
+        pour('BRESSAND').map(c => c.type).join(', '));
+verifie('MASALA : n° client divergent (0014154749 / 14157479)',
+        pour('MASALA').some(c => c.type === 'N° client divergent'),
+        pour('MASALA').map(c => c.type).join(', '));
+verifie('BUCHOLZER rapproche sur le lot complementaire P276249',
+        pour('BUCHOLZER').some(c => c.lot === 'P276249'),
+        pour('BUCHOLZER').map(c => c.lot + ':' + c.type).join(', '));
+verifie('LEMOINE conforme a 42,88 € malgre « QUARANTE DEUX FURS »',
+        pour('LEMOINE').every(c => c.gravite === 'CONFORME'),
+        pour('LEMOINE').map(c => c.gravite + ':' + c.type).join(', '));
+verifie('GUILLERMIN : SUSI porte 20,88 €, donc a corriger',
+        pour('GUILLERMIN').some(c => Math.abs(c.susiNet - 20.88) < 0.005),
+        pour('GUILLERMIN').map(c => c.susiNet).join(', '));
+verifie('GUILLERMIN : bon de commande 34,98 € ≠ chèque 29,88 €',
+        pour('GUILLERMIN').some(c => c.type === 'Bon de commande ≠ chèque'),
+        pour('GUILLERMIN').map(c => c.type).join(', '));
+
+/* Le cas qui a motive la regle : chiffres concordants partout, lettres seules
+   divergentes. Ce n'est PAS une anomalie, et surtout pas une correction. */
+console.log('\n== Chiffres concordants, lettres divergentes ==');
+const concordants = res.constats.filter(c =>
+  c.lettresDivergentes && c.montantCheque != null && c.susiNet != null
+  && AFM.memeMontant(c.montantCheque, c.susiNet));
+verifie('aucune correction proposee quand les chiffres concordent',
+        concordants.every(c => c.correction == null),
+        concordants.map(c => c.client + ':' + c.correction).join(', '));
+verifie('ces cas sont declares conformes',
+        concordants.every(c => c.gravite === 'CONFORME'),
+        concordants.map(c => c.client + ':' + c.gravite).join(', ') || 'aucun cas dans ce jeu');
+
+/* Les centimes : comptes en entiers, jamais arrondis, jamais derives. */
+console.log('\n== Centimes exacts ==');
+verifie('eur(0.1 + 0.2) = 0.30', AFM.eur(0.1 + 0.2) === '0.30', AFM.eur(0.1 + 0.2));
+verifie('eur(48.88) = 48.88', AFM.eur(48.88) === '48.88', AFM.eur(48.88));
+verifie('eur(31.83) = 31.83', AFM.eur(31.83) === '31.83', AFM.eur(31.83));
+verifie('eur(2558.6) = 2558.60', AFM.eur(2558.6) === '2558.60', AFM.eur(2558.6));
+verifie('50 fois 48,88 sans derive',
+        AFM.eur(Array.from({ length: 50 }).reduce(a => a + AFM.cts(48.88), 0) / 100) === '2444.00');
+verifie('le pont retombe au centime exact', res.pont.equilibre,
+        'residu ' + AFM.eur(res.pont.residu));
+verifie('pages non extraites signalees', par('Extraction incomplète').length === 1);
+verifie('CAULOT conforme a 59,77 €',
+        pour('CAULOT').every(c => c.gravite === 'CONFORME'),
+        pour('CAULOT').map(c => c.gravite + ':' + c.type).join(', '));
+verifie('aucun client rapproche deux fois',
+        new Set(res.rapprochement.liens.map(l => l.susi)).size === res.rapprochement.liens.length);
+verifie('export CSV genere avec en-tetes',
+        AFM.exporterCSV(res.constats).split('\r\n')[0].indexOf('Montant corrigé') > 0);
+
+/* ---------- 7. Regression : chiffres concordants, lettres divergentes ----------
+   Le cas signale sur le lot 50CH18. Le cheque porte 48,88 en chiffres, le bon de
+   commande totalise 48,88, SUSI a saisi 48,88 : tout concorde. Seule la lecture
+   des lettres, tronquee par l'OCR (« quarante huit E. quatres »), tombait sur
+   48,04 — et l'outil proposait alors de corriger une saisie juste. C'est le faux
+   positif le plus couteux possible : il fait modifier une donnee correcte. */
+console.log('\n== Regression : les lettres ne corrigent plus rien ==');
+const susi18 = [AFM.lireSUSI(
+  AFM.lireXLS(new Uint8Array(fs.readFileSync(
+    path.join(racine, 'cp afm', '09072026FR ATLAS III FID 50CH18 SUSI 1.xls')))),
+  '09072026FR ATLAS III FID 50CH18 SUSI 1.xls')];
+
+const cible = susi18[0].lignes.filter(l => /DECOUFLEY/i.test(l.nom))[0];
+verifie('la ligne SUSI existe et porte 48,88 €',
+        cible && AFM.memeMontant(cible.net, 48.88),
+        cible ? cible.nom + ' = ' + cible.net : 'absente');
+
+const entetes = ['page_number', 'num_client', 'nom_client', 'total_price', 'type',
+  'bank_name', 'check_number', 'amount', 'somme_en_toutes_lettres', 'products', 'error'];
+const csvCas = [entetes.join(';'),
+  /* page 41 : le cheque. Les lettres sont tronquees par l'OCR. */
+  ['41', '', 'MME MARIE THERES R GAUTIE', '', 'cheque', 'LA BANQUE POSTALE',
+   '2501193', '48.88', 'quarante huit E. quatres', '', ''].join(';'),
+  /* page 42 : le bon de commande. total_price est exact. */
+  ['42', '0008966296', 'Madame Marie Therese DECOUFLEY', '48.88', 'BON DE COMMANDE',
+   '', '', '', '', '[{"designation":"article"}]', ''].join(';')
+].join('\r\n');
+
+const exCas = AFM.lireExtraction(AFM.lireCSV(csvCas));
+verifie('les deux pages forment une seule paire', exCas.paires.length === 1,
+        String(exCas.paires.length));
+const paire = exCas.paires[0];
+verifie('le montant retenu est 48,88 € (les chiffres)',
+        AFM.memeMontant(AFM.valeurRetenue(paire), 48.88),
+        String(AFM.valeurRetenue(paire)));
+verifie('la somme en lettres est bien lue differemment, et conservee',
+        paire.montantLettres != null && !AFM.memeMontant(paire.montantLettres, 48.88),
+        'lettres = ' + paire.montantLettres + ', ecrit = « ' + paire.cheque.sommeLettres + ' »');
+
+const resCas = AFM.controler(exCas, susi18);
+/* Uniquement la cliente du cas : l export SUSI du lot contient une cinquantaine
+   d autres paiements, sans bon de commande dans ce jeu reduit. */
+const cCas = resCas.constats.filter(c => /DECOUFLEY/i.test(c.client)
+  && c.pages);
+verifie('AUCUNE correction proposee',
+        cCas.every(c => c.correction == null),
+        cCas.map(c => c.type + '→' + c.correction).join(', '));
+verifie('AUCUN constat « A ARBITRER »',
+        cCas.every(c => c.gravite !== 'A ARBITRER'),
+        cCas.map(c => c.gravite).join(', '));
+verifie('le cas est declare CONFORME',
+        cCas.length > 0 && cCas.every(c => c.gravite === 'CONFORME'),
+        cCas.map(c => c.gravite + ':' + c.type).join(', '));
+verifie('le constat mentionne la lecture en lettres comme indication',
+        cCas.some(c => /indication seulement/.test(c.texte)),
+        cCas.map(c => c.texte).join(' | ').slice(0, 150));
+verifie('la somme en lettres reste dans l export',
+        AFM.exporterCSV(cCas).indexOf('quarante huit E. quatres') > 0);
+
+/* ---------- 8. Le classeur Excel ----------
+   L'agent doit pouvoir reprendre le resultat dans Excel : trier, filtrer,
+   additionner. On ecrit donc un vrai .xlsx — puis on le relit avec le lecteur
+   .xlsx du moteur. Ecrire et relire avec deux codes independants, c'est la seule
+   verification qui vaille sans lancer Excel. */
+console.log('\n== Classeur Excel ==');
+const classeur = AFM.exporterXLSX(res, susi);
+verifie('le classeur est produit', classeur instanceof Uint8Array && classeur.length > 5000,
+        classeur.length + ' octets');
+verifie('signature zip valide', classeur[0] === 0x50 && classeur[1] === 0x4B,
+        classeur[0] + ',' + classeur[1]);
+
+/* Le CSV emporte lui aussi TOUT le resultat. */
+const csvTout = AFM.exporterCSV(res.constats);
+verifie('le CSV compte une ligne par constat',
+        csvTout.split(String.fromCharCode(13) + String.fromCharCode(10)).length
+          === res.constats.length + 1,
+        csvTout.split(String.fromCharCode(13) + String.fromCharCode(10)).length + ' lignes');
+verifie('le CSV porte la marque UTF-8 pour Excel', csvTout.charCodeAt(0) === 0xFEFF);
+
+/* ---------- 9. La feuille au format SUSI ----------
+   Le livrable que l'agent compare a l'original : meme mise en page, montants
+   corriges, lignes vertes pour les rectifications, rouges pour les clients a
+   saisir, et un total qui doit tomber au centime. */
+console.log('\n== Feuille au format SUSI ==');
+
+const modeleSusi = [AFM.lireSUSI(
+  AFM.lireXLS(new Uint8Array(fs.readFileSync(
+    path.join(racine, 'cp afm', '09072026FR ATLAS III FID 50CH15 SUSI.xls')))),
+  '09072026FR ATLAS III FID 50CH15 SUSI.xls')];
+
+verifie('le modele porte 50 paiements pour 2 451,81 EUR',
+        modeleSusi[0].lignes.length === 50
+          && AFM.memeMontant(modeleSusi[0].enteteLot.montantLot, 2451.81),
+        modeleSusi[0].lignes.length + ' lignes, ' + modeleSusi[0].enteteLot.montantLot);
+verifie('la carte des colonnes est relevee',
+        modeleSusi[0].index.paiement === 12 && modeleSusi[0].index.nom === 9
+          && modeleSusi[0].indexLot.montantLot === 8,
+        JSON.stringify(modeleSusi[0].index));
+
+/* Scenario : un client conforme, un mal saisi de 1,00 EUR, un absent de SUSI. */
+const ENT = 'page_number;num_client;nom_client;total_price;type;bank_name;'
+  + 'check_number;amount;somme_en_toutes_lettres;products;order_number;error';
+const csvSusi = [ENT,
+  '1;;MME DAISY COMPAIN;;cheque;BQ;001;44.88;quarante quatre euros 88;;;',
+  '2;0011098781;Madame Daisy COMPAIN;44.88;BON DE COMMANDE;;;;;[{}];A1;',
+  '41;;MR CLAUDE RICHER;;cheque;BQ;002;21.89;vingt et un euros 89;;;',
+  '42;0017551169;Monsieur Claude RICHER;21.89;BON DE COMMANDE;;;;;[{}];A2;',
+  '77;;MME ODETTE LEGRAND;;cheque;BQ;003;77.50;soixante dix sept euros 50;;;',
+  '78;0055443322;Madame Odette LEGRAND;77.50;BON DE COMMANDE;;;;;[{}];A3;'
+].join('\r\n');
+
+const resSusi = AFM.controler(AFM.lireExtraction(AFM.lireCSV(csvSusi)), modeleSusi);
+const gs = AFM.grilleSusiCorrige(resSusi, modeleSusi);
+const ixS = modeleSusi[0].index;
+
+/* Les colonnes ajoutees sont reperees par leur LIBELLE, jamais par un index :
+   ajouter une colonne ne doit pas obliger a reprendre les tests un a un. */
+const colSusi = nom => (gs.grille[gs.enteteDetail - 1] || [])
+  .findIndex(c => c && c.texte === nom);
+verifie('les colonnes de SUSI sont conservees, les ajoutees viennent apres',
+        gs.largeur > modeleSusi[0].nbColonnes
+          && colSusi('Statut correction') === modeleSusi[0].nbColonnes,
+        gs.largeur + ' colonnes, statut en ' + colSusi('Statut correction'));
+verifie('l en-tete du detail retombe sur la meme ligne que l original',
+        gs.enteteDetail === modeleSusi[0].ligneEntete + 1,
+        gs.enteteDetail + ' contre ' + (modeleSusi[0].ligneEntete + 1));
+
+const texteDe = (l, c) => (l[c] && l[c].texte !== undefined) ? l[c].texte : '';
+const nombreDe = (l, c) => (l[l.length] , (l[c] && l[c].nombre !== undefined) ? l[c].nombre : null);
+const lEntete = gs.grille[gs.enteteDetail - 1];
+verifie('les libelles de l en-tete sont ceux de SUSI',
+        texteDe(lEntete, ixS.nom) === 'Nom client'
+          && texteDe(lEntete, ixS.paiement) === 'Montant paiement'
+          && texteDe(lEntete, ixS.net) === 'Montant Net',
+        [texteDe(lEntete, ixS.nom), texteDe(lEntete, ixS.paiement)].join(' | '));
+
+/* Le style porte la couleur : 7/8 vert, 5/6 rouge, 9/10 total. */
+const styles = l => new Set(l.filter(Boolean).map(c => c.style));
+const aVert = l => styles(l).has(7) || styles(l).has(8);
+const aRouge = l => styles(l).has(5) || styles(l).has(6);
+
+const vertes = gs.grille.filter(aVert);
+const rouges = gs.grille.filter(aRouge);
+verifie('1 ligne verte : le montant corrige', vertes.length === 1, String(vertes.length));
+verifie('la ligne verte est bien RICHER, a 21,89 EUR',
+        vertes.length === 1 && /RICHER/i.test(texteDe(vertes[0], ixS.nom))
+          && AFM.memeMontant(vertes[0][ixS.paiement].nombre, 21.89),
+        vertes.length ? texteDe(vertes[0], ixS.nom) : '');
+verifie('la ligne verte garde le montant d origine dans sa colonne',
+        vertes.length === 1
+          && AFM.memeMontant((vertes[0][colSusi('Montant SUSI d’origine')] || {}).nombre, 20.89),
+        vertes.length
+          ? String((vertes[0][colSusi('Montant SUSI d’origine')] || {}).nombre) : '');
+verifie('la ligne verte porte le nom complet du bon de commande',
+        vertes.length === 1
+          && /RICHER/i.test((vertes[0][colSusi('Nom complet (bon de commande)')] || {}).texte || ''),
+        vertes.length
+          ? String((vertes[0][colSusi('Nom complet (bon de commande)')] || {}).texte) : '');
+verifie('2 lignes rouges : le client a saisir, plus sa ligne dans l en-tete du lot',
+        rouges.length === 2, String(rouges.length));
+verifie('la ligne rouge du detail est LEGRAND, a 77,50 EUR',
+        rouges.some(l => /LEGRAND/i.test(texteDe(l, ixS.nom))
+          && AFM.memeMontant((l[ixS.paiement] || {}).nombre, 77.50)),
+        rouges.map(l => texteDe(l, ixS.nom)).join(', '));
+verifie('la ligne rouge porte son statut « À SAISIR »',
+        rouges.some(l => /À SAISIR/.test(texteDe(l, modeleSusi[0].nbColonnes))));
+
+/* LE TOTAL. 2 451,81 d origine + 1,00 corrige + 77,50 ajoute = 2 530,31 */
+verifie('total d origine relu : 2 451,81 EUR',
+        gs.centsOrigine === 245181, String(gs.centsOrigine));
+verifie('total corrige exact : 2 530,31 EUR',
+        gs.centsCorrige === 253031, AFM.eur(gs.centsCorrige / 100));
+verifie('le total corrige est la somme exacte des montants de la feuille',
+        gs.centsCorrige === gs.grille
+          .filter(l => l !== gs.grille[gs.enteteDetail - 1])
+          .filter(l => l[ixS.paiement] && l[ixS.paiement].nombre !== undefined
+                    && !styles(l).has(9) && !styles(l).has(10) && !styles(l).has(1)
+                    && !styles(l).has(3))
+          .reduce((a, l) => a + AFM.cts(l[ixS.paiement].nombre), 0),
+        'ecart de ' + AFM.eur((gs.centsCorrige - gs.grille
+          .filter(l => l[ixS.paiement] && l[ixS.paiement].nombre !== undefined
+                    && !styles(l).has(9) && !styles(l).has(10) && !styles(l).has(1)
+                    && !styles(l).has(3) && l !== gs.grille[gs.enteteDetail - 1])
+          .reduce((a, l) => a + AFM.cts(l[ixS.paiement].nombre), 0)) / 100));
+
+const ligneTotal = gs.grille.filter(l => texteDe(l, ixS.pays) === 'Total'
+  && l[ixS.paiement] && l[ixS.paiement].nombre !== undefined)[0];
+verifie('la ligne Total du detail porte le total corrige',
+        ligneTotal && AFM.cts(ligneTotal[ixS.paiement].nombre) === 253031,
+        ligneTotal ? String(ligneTotal[ixS.paiement].nombre) : 'absente');
+verifie('l en-tete du lot porte aussi le total corrige',
+        gs.grille.some(l => l[modeleSusi[0].indexLot.montantLot]
+          && AFM.cts(l[modeleSusi[0].indexLot.montantLot].nombre) === 253031));
+verifie('l ecart apporte par la correction est affiche : +78,50 EUR',
+        gs.grille.some(l => /Écart apporté/.test(texteDe(l, ixS.nom))
+          && AFM.cts(l[ixS.paiement].nombre) === 7850));
+
+/* Le CSV rend le meme tableau. */
+const csvS = AFM.exporterSusiCSV(resSusi, modeleSusi);
+const lignesCSV = csvS.split('\r\n');
+verifie('le CSV a autant de lignes que la grille',
+        lignesCSV.length === gs.grille.length,
+        lignesCSV.length + ' contre ' + gs.grille.length);
+verifie('le CSV porte le statut a la place de la couleur',
+        /À SAISIR/.test(csvS) && /CORRIGÉ/.test(csvS));
+verifie('les montants du CSV sont a la francaise', /2530,31/.test(csvS));
+
+/* ---------- 10. La page du PDF ----------
+   Sans elle, un agent qui lit « RICHER CLAUDE, corrige » doit chercher dans cent
+   pages. Deux colonnes et non une : un montant se controle sur la page du CHEQUE,
+   un nom ou un numero de commande sur celle du BON DE COMMANDE. */
+console.log('\n== La page du PDF ==');
+
+const COL = {
+  statut: colSusi('Statut correction'),
+  pageCheque: colSusi('Page PDF — chèque'),
+  pageBDC: colSusi('Page PDF — bon de commande'),
+  nomComplet: colSusi('Nom complet (bon de commande)'),
+  avant: colSusi('Montant SUSI d’origine'),
+  ecart: colSusi('Écart (€)'),
+  expl: colSusi('Explication')
+};
+verifie('toutes les colonnes ajoutees sont presentes et nommees',
+        Object.keys(COL).every(k => COL[k] > 0), JSON.stringify(COL));
+verifie('les pages viennent juste apres le statut',
+        COL.pageCheque === COL.statut + 1 && COL.pageBDC === COL.statut + 2,
+        COL.statut + ' / ' + COL.pageCheque + ' / ' + COL.pageBDC);
+verifie('les en-tetes des pages sont explicites',
+        texteDe(lEntete, COL.pageCheque) === 'Page PDF — chèque'
+          && texteDe(lEntete, COL.pageBDC) === 'Page PDF — bon de commande',
+        texteDe(lEntete, COL.pageCheque) + ' | ' + texteDe(lEntete, COL.pageBDC));
+
+const pageDe = (l, c) => (l[c] && l[c].nombre !== undefined) ? l[c].nombre : null;
+const ligneDe = nom => gs.grille.filter(l => new RegExp(nom, 'i').test(texteDe(l, ixS.nom)))[0];
+
+const lRicher = ligneDe('RICHER');
+verifie('la ligne corrigee porte ses deux pages : cheque 41, bon 42',
+        lRicher && pageDe(lRicher, COL.pageCheque) === 41
+          && pageDe(lRicher, COL.pageBDC) === 42,
+        lRicher ? pageDe(lRicher, COL.pageCheque) + ' / ' + pageDe(lRicher, COL.pageBDC) : 'absente');
+
+const lLegrand = ligneDe('LEGRAND');
+verifie('la ligne a saisir porte ses deux pages : cheque 77, bon 78',
+        lLegrand && pageDe(lLegrand, COL.pageCheque) === 77
+          && pageDe(lLegrand, COL.pageBDC) === 78,
+        lLegrand ? pageDe(lLegrand, COL.pageCheque) + ' / ' + pageDe(lLegrand, COL.pageBDC) : 'absente');
+
+const lCompain = ligneDe('COMPAIN');
+verifie('une ligne CONFORME est paginee aussi : on doit pouvoir tout verifier',
+        lCompain && pageDe(lCompain, COL.pageCheque) === 1
+          && pageDe(lCompain, COL.pageBDC) === 2,
+        lCompain ? pageDe(lCompain, COL.pageCheque) + ' / ' + pageDe(lCompain, COL.pageBDC) : 'absente');
+
+verifie('une ligne SUSI sans bon de commande n a pas de page inventee',
+        gs.grille.filter(l => texteDe(l, COL.statut) === 'SANS BON DE COMMANDE')
+          .every(l => pageDe(l, COL.pageCheque) === null && pageDe(l, COL.pageBDC) === null));
+
+/* Les styles 0, 1, 5, 7 et 9 portent le format General : un entier s'y affiche
+   « 41 » et non « 41,00 ». Ici la ligne est verte, donc style 7. */
+const GENERAL = [0, 1, 5, 7, 9];
+verifie('les pages sont des NOMBRES au format General, donc « 41 » et triables',
+        lRicher && typeof lRicher[COL.pageCheque].nombre === 'number'
+          && GENERAL.indexOf(lRicher[COL.pageCheque].style) >= 0,
+        lRicher ? 'style ' + lRicher[COL.pageCheque].style : '');
+
+/* Les constats et le pont les portent aussi. */
+const cRicher = res.constats.filter(c => c.pageCheque != null)[0];
+verifie('les constats portent pageCheque et pageBDC',
+        res.constats.some(c => c.pageCheque != null),
+        cRicher ? 'ex. ' + cRicher.client + ' p.' + cRicher.pageCheque : 'aucun');
+verifie('les colonnes d export nomment les deux pages',
+        AFM.COLONNES_EXPORT.some(c => c[1] === 'Page PDF — chèque')
+          && AFM.COLONNES_EXPORT.some(c => c[1] === 'Page PDF — bon de commande'));
+verifie('le poste « montants mal saisis » indique la page dans son detail',
+        resSusi.pont.postes.filter(x => x.cle === 'malSaisi')
+          .every(x => x.entrees.every(e => e.pageCheque != null)),
+        JSON.stringify(resSusi.pont.postes.filter(x => x.cle === 'malSaisi')
+          .map(x => x.entrees.map(e => e.pageCheque))));
+verifie('le poste « clients non saisis » porte les pages',
+        resSusi.pont.postes.filter(x => x.cle === 'oublie')
+          .every(x => x.entrees.every(e => e.pageCheque === 77)));
+
+verifie('le CSV au format SUSI contient les pages',
+        /;41;42;/.test(csvS.replace(/;+/g, ';')) || /41/.test(csvS));
+
+/* ---------- 11. La case en chiffres du cheque ----------
+   L'extracteur rend desormais trois colonnes de plus : `montant_chiffres` (la
+   case a droite du cheque), `montant_verifie` (son recoupement) et
+   `montant_concordance`. Les deux cheques ci-dessous sont ceux des captures :
+   sur le premier, les « 87 cts » manuscrits n'ont pas ete lus, et c'est
+   exactement le cas ou la case doit sauver le montant. */
+console.log('\n== La case en chiffres du chèque ==');
+
+const ENTX = 'page_number;num_client;nom_client;total_price;type;bank_name;'
+  + 'check_number;amount;somme_en_toutes_lettres;montant_chiffres;montant_verifie;'
+  + 'montant_concordance;products;order_number;error';
+
+/* Credit Mutuel : lettres tronquees a « Soixante quatre euros », case 64,87 €.
+   SG : lettres completes, case 126,72 €, concordance vraie. */
+const csvCase = [ENTX,
+  '11;;M OU MME DENIS RENE MULLER;;cheque;Crédit Mutuel;6483758;;'
+    + 'Soixante quatre euros;64,87 €;64.87;false;;;',
+  '12;0020244801;Monsieur Denis MULLER;64.87;BON DE COMMANDE;;;;;;;;[{}];A1;',
+  '13;;MME ARLETTE VITRY;;cheque;BANQUE FRANÇAISE MUTUALISTE;3030;;'
+    + 'Cent vingt six euros et soixante douze centimes;126,72;126.72;true;;;',
+  '14;0050054702;Madame Arlette VITRY;126.72;BON DE COMMANDE;;;;;;;;[{}];A2;'
+].join('\r\n');
+
+const exCase = AFM.lireExtraction(AFM.lireCSV(csvCase));
+verifie('les deux chèques forment deux paires', exCase.paires.length === 2,
+        String(exCase.paires.length));
+
+const pMuller = exCase.paires.filter(p => /MULLER/i.test(p.nom))[0];
+const pVitry = exCase.paires.filter(p => /VITRY/i.test(p.nom))[0];
+
+verifie('la case en chiffres est lue : 64,87 €',
+        pMuller && AFM.memeMontant(pMuller.montantCase, 64.87),
+        pMuller ? String(pMuller.montantCase) : 'absente');
+verifie('le montant vérifié par l’extracteur est lu : 64,87 €',
+        pMuller && AFM.memeMontant(pMuller.montantVerifie, 64.87),
+        pMuller ? String(pMuller.montantVerifie) : '');
+verifie('LE POINT CLE : le montant retenu est 64,87 € et non 64,00 € des lettres',
+        pMuller && AFM.memeMontant(pMuller.montantCheque, 64.87)
+          && AFM.memeMontant(pMuller.montantLettres, 64.00),
+        pMuller ? 'retenu ' + pMuller.montantCheque + ', lettres ' + pMuller.montantLettres : '');
+verifie('la discordance signalée par l’extracteur est conservée',
+        pMuller && pMuller.concordance === false, pMuller ? String(pMuller.concordance) : '');
+verifie('la concordance vraie est conservée aussi',
+        pVitry && pVitry.concordance === true && AFM.memeMontant(pVitry.montantCheque, 126.72),
+        pVitry ? String(pVitry.concordance) : '');
+
+/* Un booleen de CSV arrive en texte, sous des formes variees. */
+verifie('booleen : true / TRUE / 1 / oui',
+        [AFM.booleen('true'), AFM.booleen('TRUE'), AFM.booleen('1'), AFM.booleen('oui')]
+          .every(v => v === true));
+verifie('booleen : false / FALSE / 0 / non',
+        [AFM.booleen('false'), AFM.booleen('FALSE'), AFM.booleen('0'), AFM.booleen('non')]
+          .every(v => v === false));
+verifie('booleen : un champ absent vaut null, jamais false',
+        AFM.booleen('') === null && AFM.booleen(null) === null && AFM.booleen('?') === null);
+
+/* La discordance ne devient un constat que si le chiffre est la SEULE source.
+   Ici SUSI porte 64,87 comme la case et le bon de commande : trois sources
+   concordantes, l'illisibilite des lettres n'y change rien. */
+const susiConcord = [{
+  fichier: 'essai.xls',
+  enteteLot: { pays: 'France-fr', lot: 'PTEST', operatrice: 'AA', devise: 'EUR',
+    mode: 'Chèque', nbPaiement: 2, nbAnnulation: 0, montantLot: 191.59 },
+  index: { pays: 1, date: 3, lot: 5, operatrice: 6, idClient: 7, nom: 9,
+    paiement: 12, annulation: 15, net: 16, devise: 17, mode: 18, id: 19 },
+  indexLot: { pays: 1, lot: 3, operatrice: 5, nbPaiement: 6, nbAnnulation: 7,
+    montantLot: 8, devise: 10, mode: 11 },
+  ligneEntete: 9, ligneLot: 3, nbColonnes: 20, entetesDetail: [], entetesLot: [],
+  lignes: [
+    { source: 'essai.xls', ligneFeuille: 10, pays: 'France-Français', operatrice: 'AA',
+      devise: 'EUR', lot: 'PTEST', date: '14/07/2026', idClient: '20244801',
+      nom: 'MULLER DENIS', paiement: 64.87, annulation: 0, net: 64.87,
+      mode: 'Chèque', id: '1', motsNom: AFM.motsNom('MULLER DENIS')
+        .reduce((o, m) => (o[m] = true, o), {}) },
+    { source: 'essai.xls', ligneFeuille: 11, pays: 'France-Français', operatrice: 'AA',
+      devise: 'EUR', lot: 'PTEST', date: '14/07/2026', idClient: '50054702',
+      nom: 'VITRY ARLETTE', paiement: 120.00, annulation: 0, net: 120.00,
+      mode: 'Chèque', id: '2', motsNom: AFM.motsNom('VITRY ARLETTE')
+        .reduce((o, m) => (o[m] = true, o), {}) }
+  ]
+}];
+const resCase = AFM.controler(exCase, susiConcord);
+const pourC = n => resCase.constats.filter(c => new RegExp(n, 'i').test(c.client));
+
+verifie('MULLER : aucune alerte de discordance, le montant est confirmé 3 fois',
+        pourC('MULLER').every(c => c.type !== 'Lettres et chiffres discordants sur le chèque'),
+        pourC('MULLER').map(c => c.gravite + ':' + c.type).join(', '));
+verifie('MULLER est déclaré conforme à 64,87 €',
+        pourC('MULLER').every(c => c.gravite === 'CONFORME'),
+        pourC('MULLER').map(c => c.gravite).join(', '));
+verifie('VITRY : SUSI porte 120,00 € au lieu de 126,72 € — correction proposée',
+        pourC('VITRY').some(c => c.gravite === 'CORRECTION'
+          && AFM.memeMontant(c.correction, 126.72)),
+        pourC('VITRY').map(c => c.gravite + '→' + c.correction).join(', '));
+verifie('la case et la concordance voyagent jusqu’au constat',
+        pourC('MULLER').some(c => AFM.memeMontant(c.montantCase, 64.87)
+          && c.concordance === false));
+verifie('les colonnes d’export nomment la case et la concordance',
+        AFM.COLONNES_EXPORT.some(c => c[1] === 'Chèque — case en chiffres')
+          && AFM.COLONNES_EXPORT.some(c => c[1] === 'Lettres = chiffres ?'));
+
+/* Et le cas ou le chiffre EST la seule source : SUSI diverge, donc on alerte. */
+const susiSeul = JSON.parse(JSON.stringify(susiConcord));
+susiSeul[0].lignes.forEach(l => { l.motsNom = susiConcord[0].lignes
+  .filter(x => x.nom === l.nom)[0].motsNom; });
+susiSeul[0].lignes[0].net = 60.00;
+susiSeul[0].lignes[0].paiement = 60.00;
+const resSeul = AFM.controler(exCase, susiSeul);
+verifie('quand SUSI diverge, la discordance EST signalée',
+        resSeul.constats.some(c => /MULLER/i.test(c.client)
+          && c.type === 'Lettres et chiffres discordants sur le chèque'),
+        resSeul.constats.filter(c => /MULLER/i.test(c.client))
+          .map(c => c.type).join(', '));
+verifie('et la correction vise 64,87 €, le chiffre de la case',
+        resSeul.constats.some(c => /MULLER/i.test(c.client)
+          && AFM.memeMontant(c.correction, 64.87)));
+
+/* ---------- 12. Le garde-fou du temoin unique ----------
+   Cas BRISSON RENE, releve en production : la case du cheque est lue « 387,88 »,
+   le bon de commande dit 38,88, SUSI dit 38,88, les lettres disent « Trente huit
+   euros ». Un chiffre de trop a la lecture est infiniment plus probable qu'une
+   double erreur de saisie identique — l'outil proposait pourtant de crediter
+   349,00 EUR de plus. C'est le miroir du cas DECOUFLEY : « les chiffres font foi »
+   reste vrai, mais cela ne dispense pas de compter les temoins. */
+console.log('\n== Le garde-fou du temoin unique ==');
+
+const brisson = modeleSusi[0].lignes.filter(l => /BRISSON/i.test(l.nom))[0];
+verifie('BRISSON est bien a 38,88 EUR dans le vrai export SUSI',
+        brisson && AFM.memeMontant(brisson.net, 38.88),
+        brisson ? String(brisson.net) : 'absent');
+
+const csvDouteux = [ENTX,
+  '37;;Atlas For Men;;cheque;BQ;025042841;;Trente huit euros mes;387,88 €;387.88;false;;;',
+  '38;0013294331;Monsieur Rene BRISSON;38.88;BON DE COMMANDE;;;;;;;;[{}];025042841;'
+].join('\r\n');
+const resDouteux = AFM.controler(AFM.lireExtraction(AFM.lireCSV(csvDouteux)), modeleSusi);
+const cBrisson = resDouteux.constats.filter(c => /BRISSON/i.test(c.client));
+
+verifie('AUCUNE correction n est proposee : 2 temoins contre 1 lecture',
+        cBrisson.every(c => c.correction == null),
+        cBrisson.map(c => c.type + '→' + c.correction).join(', '));
+verifie('le montant en chiffres est declare douteux',
+        cBrisson.some(c => c.type === 'Montant en chiffres du chèque douteux'),
+        cBrisson.map(c => c.type).join(', '));
+verifie('le constat cite les deux sources concordantes',
+        cBrisson.some(c => /bon de commande et SUSI portent tous deux 38.88/.test(c.texte)));
+verifie('il renvoie a la page du cheque a relire',
+        cBrisson.some(c => /page 37/.test(c.solution || '')));
+verifie('un seul constat, pas trois : la discordance et l ecart sont redondants',
+        cBrisson.length === 1, cBrisson.length + ' : ' + cBrisson.map(c => c.type).join(', '));
+verifie('rien n apparait comme CORRECTION dans le bilan',
+        resDouteux.bilan.corrections === 0, String(resDouteux.bilan.corrections));
+
+/* Le cas inverse doit continuer de corriger : quand le cheque ET le bon de
+   commande s'accordent, c'est SUSI qui est en tort. */
+const csvSusiEnTort = [ENTX,
+  '37;;Atlas For Men;;cheque;BQ;025042841;;Trente huit euros 88;38,88 €;38.88;true;;;',
+  '38;0013294331;Monsieur Rene BRISSON;38.88;BON DE COMMANDE;;;;;;;;[{}];025042841;'
+].join('\r\n');
+const susiEnTort = JSON.parse(JSON.stringify(modeleSusi));
+susiEnTort[0].lignes.forEach((l, i) => { l.motsNom = modeleSusi[0].lignes[i].motsNom; });
+const iBrisson = susiEnTort[0].lignes.findIndex(l => /BRISSON/i.test(l.nom));
+susiEnTort[0].lignes[iBrisson].net = 30.00;
+susiEnTort[0].lignes[iBrisson].paiement = 30.00;
+const resEnTort = AFM.controler(AFM.lireExtraction(AFM.lireCSV(csvSusiEnTort)), susiEnTort);
+verifie('quand SUSI est le seul en desaccord, la correction est bien proposee',
+        resEnTort.constats.some(c => /BRISSON/i.test(c.client)
+          && c.gravite === 'CORRECTION' && AFM.memeMontant(c.correction, 38.88)),
+        resEnTort.constats.filter(c => /BRISSON/i.test(c.client))
+          .map(c => c.gravite + '→' + c.correction).join(', '));
+
+/* Et quand il n y a pas de bon de commande, le chiffre reste la reference. */
+/* Le cheque doit porter un nom de client lisible : « Atlas For Men » est le
+   beneficiaire, il est ecarte, et la paire ne se rapprocherait alors que par le
+   montant — tombant sur n'importe quelle ligne du meme montant. */
+const csvSansBDC = [ENTX,
+  '37;;MR RENE BRISSON;;cheque;BQ;025042841;;Trente huit euros 88;38,88 €;38.88;true;;;'
+].join('\r\n');
+const resSansBDC = AFM.controler(AFM.lireExtraction(AFM.lireCSV(csvSansBDC)), susiEnTort);
+verifie('sans bon de commande, le chiffre du cheque garde son autorite',
+        resSansBDC.constats.some(c => c.gravite === 'CORRECTION'
+          && AFM.memeMontant(c.correction, 38.88)),
+        resSansBDC.constats.filter(c => c.correction != null)
+          .map(c => c.client + '→' + c.correction).join(', '));
+
+/* ---------- 13. Le cheque dans la feuille telechargee ----------
+   La case en chiffres et la somme en toutes lettres doivent figurer dans la
+   feuille « SUSI corrige » elle-meme : c'est le fichier sur lequel l'agent
+   travaille. Les chercher dans une autre feuille lui couterait un aller-retour a
+   chaque ligne. */
+console.log('\n== Le chèque dans la feuille téléchargée ==');
+
+const csvCheque = [ENTX,
+  '11;;M OU MME DENIS RENE MULLER;;cheque;Crédit Mutuel;6483758;;'
+    + 'Soixante quatre euros et 87 cts;64,87 €;64.87;false;;;',
+  '12;0017551169;Monsieur Claude RICHER;64.87;BON DE COMMANDE;;;;;;;;[{}];A1;',
+  '13;;MME ARLETTE VITRY;;cheque;SG;3030;;'
+    + 'Cent vingt six euros et soixante douze centimes;126,72;126.72;true;;;',
+  '14;0008998753;Monsieur Francois VITRY;126.72;BON DE COMMANDE;;;;;;;;[{}];A2;'
+].join('\r\n');
+
+const resCheque = AFM.controler(AFM.lireExtraction(AFM.lireCSV(csvCheque)), modeleSusi);
+const gc = AFM.grilleSusiCorrige(resCheque, modeleSusi);
+const colC = nom => (gc.grille[gc.enteteDetail - 1] || [])
+  .findIndex(c => c && c.texte === nom);
+
+const iCase = colC('Chèque — case en chiffres');
+const iLettres = colC('Chèque — somme en toutes lettres');
+const iConc = colC('Lettres = chiffres ?');
+verifie('les trois colonnes du chèque sont dans la feuille SUSI',
+        iCase > 0 && iLettres > 0 && iConc > 0,
+        'case ' + iCase + ', lettres ' + iLettres + ', concordance ' + iConc);
+/* Ordre attendu : les deux noms, puis ce que dit le chèque, puis ce qu'avait SUSI. */
+const ordreAttendu = ['Nom complet (bon de commande)',
+  'Nom porté par le chèque (titulaire du compte)', 'Chèque — case en chiffres',
+  'Chèque — somme en toutes lettres', 'Lettres = chiffres ?',
+  'Montant SUSI d’origine'];
+verifie('les colonnes du chèque suivent les noms, avant le montant d’origine',
+        ordreAttendu.every((n, i) => i === 0 || colC(n) === colC(ordreAttendu[i - 1]) + 1),
+        ordreAttendu.map(n => n.slice(0, 12) + ':' + colC(n)).join(' / '));
+
+const val = (l, c) => !l[c] ? null : (l[c].nombre !== undefined ? l[c].nombre : l[l ? c : c].texte);
+const ligneC = nom => gc.grille.filter(l => l[colC('Nom complet (bon de commande)')]
+  && new RegExp(nom, 'i').test(l[colC('Nom complet (bon de commande)')].texte || ''))[0];
+
+const lRich = ligneC('RICHER');
+verifie('la case en chiffres est écrite : 64,87 €',
+        lRich && AFM.memeMontant(val(lRich, iCase), 64.87), String(lRich && val(lRich, iCase)));
+verifie('LA SOMME EN TOUTES LETTRES est écrite EN ENTIER',
+        lRich && val(lRich, iLettres) === 'Soixante quatre euros et 87 cts',
+        String(lRich && val(lRich, iLettres)));
+verifie('la discordance est écrite en clair, pas en « false »',
+        lRich && val(lRich, iConc) === 'NON — à vérifier',
+        String(lRich && val(lRich, iConc)));
+
+const lVit = ligneC('VITRY');
+verifie('la ligne ajoutée porte aussi la case et les lettres',
+        lVit && AFM.memeMontant(val(lVit, iCase), 126.72)
+          && /Cent vingt six euros/.test(String(val(lVit, iLettres))),
+        lVit ? val(lVit, iCase) + ' | ' + val(lVit, iLettres) : 'absente');
+verifie('une concordance vraie s’écrit « oui »',
+        lVit && val(lVit, iConc) === 'oui', String(lVit && val(lVit, iConc)));
+
+verifie('la case en chiffres est un NOMBRE au format monétaire',
+        lRich && lRich[iCase].nombre !== undefined
+          && [2, 6, 8].indexOf(lRich[iCase].style) >= 0,
+        lRich ? 'style ' + lRich[iCase].style : '');
+
+/* Et le CSV les emporte aussi. */
+const csvS2 = AFM.exporterSusiCSV(resCheque, modeleSusi);
+verifie('le CSV porte la somme en toutes lettres en entier',
+        /Soixante quatre euros et 87 cts/.test(csvS2));
+verifie('le CSV porte la case en chiffres', /64,87/.test(csvS2));
+
+/* La feuille Constats aussi, avec des libellés parlants. */
+verifie('la feuille Constats nomme les colonnes du chèque',
+        ['Chèque — case en chiffres', 'Chèque — somme en toutes lettres',
+         'Chèque — lettres, converties en nombre', 'Lettres = chiffres ?']
+          .every(n => AFM.COLONNES_EXPORT.some(c => c[1] === n)),
+        AFM.COLONNES_EXPORT.filter(c => /Chèque|Lettres/.test(c[1]))
+          .map(c => c[1]).join(' | '));
+
+/* ---------- 14. D'ou vient le nom affiche ----------
+   Question posee devant un resultat ou « Monsieur Rene BRISSON » cotoyait
+   « M OU MME GERARD CYMERMAN » : le premier vient du bon de commande, le second du
+   cheque. Deux causes possibles, traitees toutes deux.
+
+   a) Un cheque portant un `num_client` etait classe bon de commande. La paire se
+      defaisait, et le « nom du bon de commande » affiche etait celui du cheque.
+   b) Quand le bon de commande ne livre pas de nom, on se rabat sur celui du cheque
+      — ce qui est utile, mais devait etre DIT. */
+console.log('\n== D’où vient le nom affiché ==');
+
+/* a) Un cheque garde son classement meme s'il porte un numero de client. */
+const csvClasse = [ENTX,
+  '5;0011098781;M OU MME GERARD CYMERMAN;;cheque;Crédit Mutuel;6483758;;'
+    + 'Soixante quatre euros;64,87 €;64.87;false;;;',
+  '6;0011098781;Monsieur Gerard CYMERMAN;64.87;BON DE COMMANDE;;;;;;;;[{"a":1}];A9;'
+].join('\r\n');
+const exClasse = AFM.lireExtraction(AFM.lireCSV(csvClasse));
+verifie('un chèque portant un n° client reste un chèque',
+        exClasse.pages.filter(p => p.page === 5)[0].nature === 'cheque',
+        exClasse.pages.filter(p => p.page === 5)[0].nature);
+verifie('le bon de commande reste un bon de commande',
+        exClasse.pages.filter(p => p.page === 6)[0].nature === 'bdc',
+        exClasse.pages.filter(p => p.page === 6)[0].nature);
+verifie('les deux pages forment UNE paire, pas deux',
+        exClasse.paires.length === 1, String(exClasse.paires.length));
+verifie('le nom retenu est celui du bon de commande',
+        AFM.nomClient(exClasse.paires[0], '').nom === 'Monsieur Gerard CYMERMAN'
+          && AFM.nomClient(exClasse.paires[0], '').source === 'bon de commande',
+        JSON.stringify(AFM.nomClient(exClasse.paires[0], '')));
+verifie('le nom du chèque est conservé à part, sans jamais servir de nom de client',
+        exClasse.paires[0].nomCheque === 'M OU MME GERARD CYMERMAN',
+        exClasse.paires[0].nomCheque);
+
+/* b) Sans nom sur le bon de commande, LE NOM DU CHEQUE N'EST PAS PRIS.
+   Un cheque porte le titulaire du compte — « M OU MME GERARD DUPONTEL » — qui
+   peut etre le conjoint, ou deux personnes. Le presenter comme le client serait
+   faux. On le dit, et on renvoie a la page a lire.
+   Le client choisi est absent de SUSI et d'un montant qu'aucune ligne ne porte :
+   la paire reste donc orpheline, et c'est bien le cas qu'on veut observer. */
+const csvSansNom = [ENTX,
+  '7;;M OU MME GERARD DUPONTEL;;cheque;Crédit Mutuel;6483758;;'
+    + 'Sept cent soixante dix sept euros 77;777,77 €;777.77;false;;;',
+  '8;0044556677;;777.77;BON DE COMMANDE;;;;;;;;[{"a":1}];A9;'
+].join('\r\n');
+const exSansNom = AFM.lireExtraction(AFM.lireCSV(csvSansNom));
+const nomSansBDC = AFM.nomClient(exSansNom.paires[0], '');
+verifie('LE NOM DU CHEQUE N EST JAMAIS PRIS comme nom de client',
+        nomSansBDC.nom !== 'M OU MME GERARD DUPONTEL', nomSansBDC.nom);
+verifie('a la place, le resultat dit ou lire le nom',
+        /bon de commande/.test(nomSansBDC.nom) && /page 8/.test(nomSansBDC.nom),
+        nomSansBDC.nom);
+verifie('et aucune origine n est revendiquee',
+        nomSansBDC.source === '', JSON.stringify(nomSansBDC.source));
+
+const resSansNom = AFM.controler(exSansNom, modeleSusi);
+const eOublie = resSansNom.pont.postes.filter(x => x.cle === 'oublie')[0];
+verifie('le poste « clients non saisis » ne prend pas le nom du chèque',
+        eOublie && eOublie.entrees.every(e => e.client !== 'M OU MME GERARD DUPONTEL'),
+        eOublie ? eOublie.entrees.map(e => e.client).join(', ') : 'aucun poste');
+verifie('mais il cite le titulaire du compte, pour information',
+        eOublie && eOublie.entrees.some(e => /titulaire du compte/.test(e.detail)
+          && /GERARD DUPONTEL/.test(e.detail)),
+        eOublie ? eOublie.entrees.map(e => e.detail).join(' | ').slice(0, 120) : '');
+verifie('aucun constat ne revendique le chèque comme origine du nom',
+        resSansNom.constats.every(c => c.clientSource !== 'chèque'),
+        [...new Set(resSansNom.constats.map(c => c.clientSource))].join(', '));
+verifie('le nom du chèque reste exporté, en colonne d’information',
+        AFM.COLONNES_EXPORT.some(c => /titulaire du compte/.test(c[1])),
+        AFM.COLONNES_EXPORT.filter(c => /chèque/i.test(c[1])).map(c => c[1]).join(' | '));
+verifie('la colonne « Origine du nom » existe dans l’export',
+        AFM.COLONNES_EXPORT.some(c => c[1] === 'Origine du nom'));
+
+/* c) « chèque de X € » n'est plus ecrit quand le montant vient du bon de commande. */
+const csvBDCSeul = [ENTX,
+  '9;0099887766;Madame Odette LEGRAND;77.50;BON DE COMMANDE;;;;;;;;[{"a":1}];A7;'
+].join('\r\n');
+const resBDCSeul = AFM.controler(AFM.lireExtraction(AFM.lireCSV(csvBDCSeul)), modeleSusi);
+const oub = resBDCSeul.pont.postes.filter(x => x.cle === 'oublie')[0];
+verifie('un montant venu du bon de commande n’est plus annoncé « chèque de »',
+        oub && oub.entrees.some(e => /bon de commande de 77.50/.test(e.detail)),
+        oub ? oub.entrees.map(e => e.detail).join(' | ').slice(0, 90) : 'aucun poste');
+
+/* ---------- 15. L'identite du bon de commande prime ----------
+   Trois defauts trouves en verifiant le classeur, en cascade — chacun revele par la
+   correction du precedent :
+
+   a) Le rapprochement s'appuyait sur l'union des noms, cheque compris. Un cheque au
+      nom de M. BERTRAND rapprochait M. ZOLTANESCU d'une « BERTRAND ANNIE ».
+   b) La regle de prefixe jouait dans les deux sens, si bien que « Marc » — quatre
+      lettres — se prefixait a « MARCHAND ».
+   c) Le patronyme du titulaire du compte valait meme SEUL, malgre 691 EUR d'ecart.
+*/
+console.log('\n== L’identité du bon de commande prime ==');
+
+const csvIdent = [ENTX,
+  '31;;M OU MME BERTRAND ZOLTANESCU;;cheque;BQ;002;;'
+    + 'Sept cent onze euros 11;711,11 €;711.11;true;;;',
+  '32;0033445566;Monsieur Marc ZOLTANESCU;711.11;BON DE COMMANDE;;;;;;;;[{"a":1}];A2;'
+].join('\r\n');
+const exIdent = AFM.lireExtraction(AFM.lireCSV(csvIdent));
+const pIdent = exIdent.paires[0];
+
+verifie('l’identité ne retient que les mots du bon de commande',
+        Object.keys(pIdent.motsIdentite).sort().join(',') === 'marc,zoltanescu',
+        Object.keys(pIdent.motsIdentite).join(','));
+verifie('l’union avec le titulaire du chèque reste disponible à part',
+        pIdent.motsNom.bertrand === true,
+        Object.keys(pIdent.motsNom).join(','));
+
+const resIdent = AFM.controler(exIdent, modeleSusi);
+verifie('a) ZOLTANESCU ne se rapproche plus d’une BERTRAND ANNIE',
+        !resIdent.rapprochement.liens.some(l => /BERTRAND/i.test(l.susi.nom)),
+        resIdent.rapprochement.liens.map(l => l.susi.nom).join(', ') || 'aucun lien');
+verifie('b) « Marc » ne se préfixe plus à « MARCHAND »',
+        !resIdent.rapprochement.liens.some(l => /MARCHAND/i.test(l.susi.nom)),
+        resIdent.rapprochement.liens.map(l => l.susi.nom).join(', ') || 'aucun lien');
+verifie('c) le patronyme du titulaire seul ne suffit plus',
+        resIdent.rapprochement.liens.length === 0,
+        String(resIdent.rapprochement.liens.length) + ' lien(s)');
+verifie('le client est donc déclaré NON SAISI, à son vrai nom',
+        resIdent.constats.some(c => c.gravite === 'NON SAISI'
+          && c.client === 'Monsieur Marc ZOLTANESCU'),
+        resIdent.constats.map(c => c.gravite + ':' + c.client).join(' | '));
+verifie('et le titulaire du compte est cité à part',
+        resIdent.constats.some(c => c.clientCheque === 'M OU MME BERTRAND ZOLTANESCU'));
+
+/* La troncature legitime doit continuer de fonctionner : SUSI coupe la FIN. */
+verifie('la troncature de SUSI est toujours rattrapée (BRESSAND MARIE-THÉRÉ)',
+        pour('BRESSAND').length > 0,
+        pour('BRESSAND').map(c => c.client).join(', '));
+
+/* Le classeur : trois colonnes de nom, chacune nommee pour ce qu'elle est. */
+console.log('\n== Les trois colonnes de nom du classeur ==');
+const csvTrois = [ENTX,
+  '11;;M OU MME DENIS MULLER;;cheque;BQ;001;;Vingt et un euros 89;21,89 €;21.89;true;;;',
+  '12;0017551169;Monsieur Claude RICHER;21.89;BON DE COMMANDE;;;;;;;;[{"a":1}];A1;',
+  '59;;MME KWIATKOWSKA ARLETTE OU MME CATHERINE DELACOTTE;;cheque;BQ;003;;'
+    + 'Huit cent douze euros 22;812,22 €;812.22;true;;;',
+  '60;0041420341;;812.22;BON DE COMMANDE;;;;;;;;[{"a":1}];A3;'
+].join('\r\n');
+const resTrois = AFM.controler(AFM.lireExtraction(AFM.lireCSV(csvTrois)), modeleSusi);
+const gt = AFM.grilleSusiCorrige(resTrois, modeleSusi);
+const colT = n => (gt.grille[gt.enteteDetail - 1] || []).findIndex(c => c && c.texte === n);
+const iNom = modeleSusi[0].index.nom;
+const iBDC = colT('Nom complet (bon de commande)');
+const iChq = colT('Nom porté par le chèque (titulaire du compte)');
+const iStat = colT('Statut correction');
+const tx = (l, c) => (l[c] && l[c].texte !== undefined) ? l[c].texte : '';
+
+verifie('les trois colonnes de nom existent et sont distinctes',
+        iBDC > 0 && iChq === iBDC + 1 && iNom < iBDC,
+        'SUSI ' + iNom + ', bon de commande ' + iBDC + ', chèque ' + iChq);
+
+const lR = gt.grille.filter(l => tx(l, iStat) === 'CORRIGÉ')[0];
+verifie('ligne corrigée : le nom du client vient du bon de commande',
+        lR && tx(lR, iBDC) === 'Monsieur Claude RICHER', lR ? tx(lR, iBDC) : 'absente');
+verifie('ligne corrigée : le titulaire du chèque est à part, jamais confondu',
+        lR && tx(lR, iChq) === 'M OU MME DENIS MULLER', lR ? tx(lR, iChq) : '');
+verifie('ligne corrigée : la colonne SUSI garde son propre libellé',
+        lR && tx(lR, iNom) === 'RICHER CLAUDE', lR ? tx(lR, iNom) : '');
+
+const lA = gt.grille.filter(l => /À SAISIR/.test(tx(l, iStat)))[0];
+verifie('ligne ajoutée sans nom au bon de commande : AUCUN nom de chèque en « Nom client »',
+        lA && !/KWIATKOWSKA/.test(tx(lA, iNom)), lA ? tx(lA, iNom) : 'absente');
+verifie('à la place, la ligne dit où lire le nom',
+        lA && /bon de commande/.test(tx(lA, iNom)) && /60/.test(tx(lA, iNom)),
+        lA ? tx(lA, iNom) : '');
+verifie('mais le titulaire du chèque est bien écrit dans SA colonne',
+        lA && /KWIATKOWSKA/.test(tx(lA, iChq)), lA ? tx(lA, iChq) : '');
+
+/* ---------- 16. L'onglet « Vérification » ----------
+   La liste de travail de l'agent : une ligne par constat a traiter, avec ou
+   regarder, quel est le probleme, comment le resoudre, et ce que dit chaque
+   source. Tout existait dans la page ; il manquait une feuille pour le travailler. */
+console.log('\n== L’onglet « Vérification » ==');
+
+/* Le cas releve en production : la case du cheque lue 110,00 quand le bon de
+   commande et SUSI portent tous deux 110,80. */
+const susi12 = [AFM.lireSUSI(
+  AFM.lireXLS(new Uint8Array(fs.readFileSync(
+    path.join(racine, 'cp afm', '09072026FR ATLAS III FID 50CH12 SUSI.xls')))),
+  '09072026FR ATLAS III FID 50CH12 SUSI.xls')];
+const guiraud = susi12[0].lignes.filter(l => /GUIRAUD/i.test(l.nom))[0];
+verifie('GUIRAUD est bien a 110,80 EUR dans le vrai export SUSI',
+        guiraud && AFM.memeMontant(guiraud.net, 110.80),
+        guiraud ? String(guiraud.net) : 'absent');
+
+const csvVerif = [ENTX,
+  '81;;Atlas For Men;;cheque;BQ;009;;ceut dix ean;110,00 €;110.00;true;;;',
+  '82;0001714514;Monsieur Jean GUIRAUD;110.80;BON DE COMMANDE;;;;;;;;[{"a":1}];;'
+].join('\r\n');
+const resVerif = AFM.controler(AFM.lireExtraction(AFM.lireCSV(csvVerif)), susi12);
+const fv = AFM.feuilleVerification(resVerif);
+const colV = n => AFM.COLONNES_VERIF.findIndex(c => c[1] === n);
+const valV = (l, n) => {
+  const c = l[colV(n)];
+  return !c ? null : (c.nombre !== undefined ? c.nombre : c.texte);
+};
+
+verifie('la feuille a 24 colonnes', fv[0].length === 24, String(fv[0].length));
+verifie('les colonnes essentielles y sont, et nommees',
+        ['Gravité', 'Problème rencontré', 'Client — nom complet (bon de commande)',
+         'Page PDF — chèque', 'Page PDF — bon de commande', 'Constat',
+         'Comment le résoudre', 'Chèque — case en chiffres',
+         'Chèque — somme en toutes lettres', 'Lettres = chiffres ?',
+         'Nom dans SUSI', 'Montant saisi dans SUSI (€)', 'Fichier SUSI']
+          .every(n => colV(n) >= 0),
+        AFM.COLONNES_VERIF.length + ' colonnes declarees');
+
+const lg = fv.slice(1).filter(l => /GUIRAUD/i.test(String(valV(l, 'Client — nom complet (bon de commande)'))))[0];
+verifie('la ligne GUIRAUD existe', !!lg,
+        fv.slice(1).map(l => valV(l, 'Client — nom complet (bon de commande)')).join(', '));
+verifie('gravité et problème', lg && valV(lg, 'Gravité') === 'A VERIFIER'
+          && valV(lg, 'Problème rencontré') === 'Montant en chiffres du chèque douteux',
+        lg ? valV(lg, 'Gravité') + ' / ' + valV(lg, 'Problème rencontré') : '');
+verifie('les deux pages du PDF', lg && valV(lg, 'Page PDF — chèque') === 81
+          && valV(lg, 'Page PDF — bon de commande') === 82,
+        lg ? valV(lg, 'Page PDF — chèque') + ' / ' + valV(lg, 'Page PDF — bon de commande') : '');
+verifie('le constat explique les deux sources concordantes',
+        lg && /bon de commande et SUSI portent tous deux 110.80/.test(String(valV(lg, 'Constat'))),
+        lg ? String(valV(lg, 'Constat')).slice(0, 70) : '');
+verifie('la solution renvoie a la page du chèque',
+        lg && /page 81/.test(String(valV(lg, 'Comment le résoudre'))),
+        lg ? String(valV(lg, 'Comment le résoudre')).slice(0, 60) : '');
+verifie('la case en chiffres et les lettres sont écrites',
+        lg && AFM.memeMontant(valV(lg, 'Chèque — case en chiffres'), 110.00)
+          && valV(lg, 'Chèque — somme en toutes lettres') === 'ceut dix ean',
+        lg ? valV(lg, 'Chèque — case en chiffres') + ' | '
+             + valV(lg, 'Chèque — somme en toutes lettres') : '');
+verifie('le nom SUSI et celui du bon de commande cohabitent',
+        lg && valV(lg, 'Nom dans SUSI') === 'GUIRAUD JEAN'
+          && valV(lg, 'Client — nom complet (bon de commande)') === 'Monsieur Jean GUIRAUD');
+verifie('le fichier SUSI est nommé',
+        lg && /50CH12/.test(String(valV(lg, 'Fichier SUSI'))), lg ? valV(lg, 'Fichier SUSI') : '');
+verifie('aucune correction proposée : c’est bien une vérification',
+        lg && (valV(lg, 'Montant corrigé (€)') === '' || valV(lg, 'Montant corrigé (€)') === null),
+        lg ? JSON.stringify(valV(lg, 'Montant corrigé (€)')) : '');
+
+/* La teinte porte la gravite, comme dans la page. */
+const styles16 = l => new Set(l.filter(Boolean).map(c => c.style));
+verifie('la ligne « A VERIFIER » est teintée en bleu (styles 13/14)',
+        lg && (styles16(lg).has(13) || styles16(lg).has(14)),
+        lg ? [...styles16(lg)].join(',') : '');
+
+/* Les conformes n'ont rien a faire dans une liste de travail. */
+const gravites = new Set(fv.slice(1).map(l => valV(l, 'Gravité')));
+verifie('aucun CONFORME dans la feuille de vérification',
+        !gravites.has('CONFORME'), [...gravites].join(', '));
+verifie('la feuille compte exactement les constats à traiter',
+        fv.length - 1 === resVerif.constats.filter(c => c.gravite !== 'CONFORME').length,
+        (fv.length - 1) + ' lignes pour '
+          + resVerif.constats.filter(c => c.gravite !== 'CONFORME').length + ' constats');
+
+/* Et quand tout va bien, la feuille le dit plutot que de rester vide. */
+const resVide = { constats: [{ gravite: 'CONFORME', type: 'Conforme' }] };
+const fvVide = AFM.feuilleVerification(resVide);
+verifie('sans rien à traiter, la feuille l’écrit',
+        fvVide.length === 2 && /RIEN À VÉRIFIER/.test(fvVide[1][0].texte),
+        fvVide.length + ' lignes');
+
+/* ---------- Bilan ---------- */
+console.log('\n== Bilan produit par le moteur ==');
+const b = res.bilan;
+console.log('   pages lues              ' + b.pages);
+console.log('   paires reconstituees    ' + b.paires);
+console.log('   lignes SUSI             ' + b.lignesSusi);
+console.log('   corrections proposees   ' + b.corrections + '  (' + AFM.eur(b.montantCorrige) + ' EUR)');
+console.log('   non saisis              ' + b.nonSaisis);
+console.log('   a arbitrer              ' + b.aArbitrer);
+console.log('   a verifier              ' + b.aVerifier);
+console.log('   conformes               ' + b.conformes);
+
+console.log('\n== Constats par gravite ==');
+AFM.GRAVITES.forEach(g => {
+  const l = res.constats.filter(c => c.gravite === g);
+  if (!l.length) return;
+  console.log('\n' + g + ' (' + l.length + ')');
+  l.slice(0, 6).forEach(c => {
+    console.log('   ' + (c.client || '—').padEnd(26).slice(0, 26) + ' ' + c.type);
+    if (c.gravite !== 'CONFORME') console.log('      ' + c.texte);
+  });
+  if (l.length > 6) console.log('   … et ' + (l.length - 6) + ' autre(s)');
+});
+
+/* La relecture du classeur est asynchrone : le compte final l'attend. Nos
+   entrees zip sont stockees sans compression, donc aucun deflate n'intervient. */
+AFM.lireXLSX(classeur).then(relu => {
+  console.log(String.fromCharCode(10) + '== Relecture du classeur ==');
+  verifie('6 feuilles relues', Array.isArray(relu) && relu.length === 6,
+          'feuilles : ' + (relu || []).length);
+  verifie('feuille 2 : l’onglet Vérification, avec son en-tete',
+          (relu[1].grille[0] || [])[0] === 'Gravité'
+            && (relu[1].grille[0] || []).indexOf('Comment le résoudre') > 0,
+          String((relu[1].grille[0] || []).slice(0, 3)));
+
+  const fS = relu[0].grille;
+  verifie('feuille 1 : le format SUSI, en-tete du detail a sa place',
+          fS.some(l => String((l || [])[9]) === 'Nom client'),
+          'ligne trouvee : ' + fS.findIndex(l => String((l || [])[9]) === 'Nom client'));
+  verifie('feuille 1 : la ligne Total porte un nombre',
+          fS.some(l => String((l || [])[1]) === 'Total' && typeof (l || [])[12] === 'number'));
+
+  const f1 = relu[2].grille;
+  verifie('feuille 1 : en-tetes des constats',
+          f1[0] && f1[0][0] === 'Gravité' && f1[0].indexOf('Montant corrigé') > 0,
+          (f1[0] || []).slice(0, 3).join(' | '));
+  verifie('feuille 1 : une ligne par constat',
+          f1.length === res.constats.length + 1,
+          f1.length + ' lignes pour ' + res.constats.length + ' constats');
+  /* On cherche la colonne par son libelle : un index figé se decale des qu'une
+     colonne est ajoutee, et le test se met alors a mentir. */
+  const colDe = nom => (f1[0] || []).indexOf(nom);
+  const iSusi = colDe('Montant saisi SUSI'), iCase = colDe('Chèque — case en chiffres');
+  verifie('les colonnes de montant sont retrouvees par leur libelle',
+          iSusi > 0 && iCase > 0, 'SUSI ' + iSusi + ', case ' + iCase);
+  verifie('les montants sont des NOMBRES, pas du texte',
+          f1.slice(1).some(l => typeof l[iSusi] === 'number'),
+          'types colonne ' + iSusi + ' : '
+            + [...new Set(f1.slice(1).map(l => typeof l[iSusi]))].join(','));
+  verifie('les pages sont des NOMBRES dans la feuille Constats',
+          f1.slice(1).some(l => typeof l[colDe('Page PDF — chèque')] === 'number'));
+
+  const f2 = relu[3].grille;
+  verifie('feuille 2 : le pont part du total des cheques',
+          f2[1] && /Total des chèques lus/.test(String(f2[1][0])), String((f2[1] || [])[0]));
+  verifie('feuille 2 : le pont finit par le controle',
+          f2.some(l => /Contrôle/.test(String(l[0]))));
+
+  verifie('feuille 4 : clients non saisis, nommes par le bon de commande',
+          relu[4].grille[0] && /nom complet/i.test(String(relu[4].grille[0][0])),
+          String((relu[4].grille[0] || [])[0]));
+  verifie('feuille 6 : la synthese porte le total SUSI',
+          relu[5].grille.some(l => /Total saisi SUSI/.test(String(l[0]))));
+}).catch(e => {
+  verifie('le classeur se relit', false, e.message);
+}).then(() => {
+  console.log(String.fromCharCode(10) + reussis + ' verifications passees, '
+              + echecs + ' en echec.');
+  process.exit(echecs ? 1 : 0);
+});

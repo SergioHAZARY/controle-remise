@@ -663,14 +663,19 @@ function rendreBilan(b) {
 
   rendrePont(etat.resultat.pont);
   rendreCouverture(b);
+  var aTraiter = etat.resultat.constats.filter(function (c) {
+    return c.gravite !== 'CONFORME';
+  }).length;
   texte($('aide-export'),
     'Le téléchargement Excel rend d’abord le fichier au format SUSI, corrigé : '
     + 'lignes vertes pour les montants rectifiés, rouges pour les clients à saisir, '
-    + 'et le total exact des montants corrigés. Suivent Constats ('
+    + 'et le total exact des montants corrigés. Vient ensuite l’onglet Vérification — '
+    + aTraiter + ' ligne' + (aTraiter > 1 ? 's' : '') + ' à traiter, avec le constat, '
+    + 'la façon de le résoudre et ce que dit chaque source. Puis Constats ('
     + etat.resultat.constats.length + ' lignes), Écart des totaux, Clients non saisis '
     + 'et Synthèse. Chaque ligne porte la page exacte du PDF — celle du chèque et '
     + 'celle du bon de commande — pour aller vérifier directement à la source. '
-    + 'Le CSV reprend le même tableau au format SUSI. Les deux emportent tout le '
+    + 'Le CSV reprend le tableau au format SUSI. Les deux emportent tout le '
     + 'résultat, quel que soit le filtre affiché ici.');
   $('bloc-bilan').hidden = false;
 }

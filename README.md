@@ -1,372 +1,170 @@
-# Contrôle des remises — chèques ⇄ SUSI
+# Contrôle des paiements par chèque — Atlas For Men
 
-Outil de vérification et de correction pour le service client : il confronte
-l'extraction d'un PDF de bons de commande et de chèques avec les exports SUSI du
-même lot, relit les sommes écrites en toutes lettres, et propose le montant
-corrigé pour chaque paiement mal saisi.
+Chaîne complète de **vérification et de correction** des remises de chèques :
+lecture des bons de commande et des chèques scannés, rapprochement avec les
+exports SUSI, correction des montants mal saisis.
 
-**En ligne : https://controle-remise.vercel.app**
+```
+   PDF des bons de commande et chèques
+              │
+              ▼
+   ┌──────────────────────┐   extracteur/  ·  Express + React + Gemini
+   │   AI PDF Extractor   │   convertit chaque page en image (pdftoppm)
+   │                      │   puis la fait lire par Gemini 2.5 Flash
+   └──────────┬───────────┘
+              │  .csv — une ligne par page
+              ▼
+   ┌──────────────────────┐   site/  ·  page statique, zéro dépendance
+   │  Contrôle des remises│   rapproche le CSV et les exports SUSI,
+   │                      │   propose les corrections, produit le classeur
+   └──────────┬───────────┘
+              │
+              ├──► classeur Excel au format SUSI, corrigé
+              └──► n8n/  ·  workflows de contrôle planifié
+```
+
+**En ligne : https://controle-remise.vercel.app** (déployé depuis
+[`SergioHAZARY/controle-remise`](https://github.com/SergioHAZARY/controle-remise),
+qui ne contient que `site/`)
 
 ---
 
-## Le parcours de travail
+## Ce dépôt ne contient aucune donnée
 
-```
-   PDF Extractor  ──►  Extraction du PDF  ──►  Exports SUSI  ──►  Contrôle
-   (cadre intégré)         (.csv)              (.xls / .xlsx)
-```
+Le dossier de travail pèse **1,4 Go**, dont l'essentiel est de la donnée :
+chèques scannés avec numéros de compte, exports SUSI nominatifs, images de chèques
+redressés. S'y ajoutent la clé de l'API n8n et les accès SFTP.
 
-L'extracteur est embarqué dans la page, à gauche des dépôts. C'est
-l'application telle qu'elle tourne — même code, même clé, mêmes résultats —
-plutôt qu'un portage dégradé : elle convertit les pages avec `pdftoppm`
-(poppler), un binaire natif, puis appelle Gemini page par page. Ni l'un ni
-l'autre ne fonctionne dans un navigateur, et une fonction serverless Vercel n'a
-pas poppler.
+**Rien de tout cela n'est ici, et rien ne doit y entrer.** Un historique Git est
+définitif, et un dépôt privé peut devenir public d'un clic.
 
-## Où vont les données, précisément
+`site/assembler_depot.js` reconstruit ce dépôt à partir du dossier de travail, par
+**liste blanche**, et refuse de publier s'il trouve un secret ou un fichier de
+données. Il connaît les formes de clés usuelles (JWT n8n, `AIza…` Google,
+`sk-…` OpenAI, `ghp_…` GitHub, `vca_…` Vercel, clés privées PEM) et les extensions
+de données (`.pdf`, `.xls`, `.xlsx`, images).
 
-| Étape | Ce qui se passe |
-|---|---|
-| **Extraction du PDF** | le PDF **part vers l'extracteur** pour y être lu. Le cadre ne se charge qu'après un clic explicite, et la page le dit avant. |
-| **Comparaison, contrôle, export** | **tout reste dans le navigateur.** Aucun envoi, aucun serveur, aucun stockage. |
-
-Ce n'est pas une intention : `vercel.json` pose l'en-tête
-
-```
-connect-src 'none'
-```
-
-qui **interdit à la page elle-même toute requête réseau** — ni `fetch`, ni `XHR`,
-ni WebSocket. Les exports SUSI et le CSV déposés par l'agent ne *peuvent pas*
-partir. Le seul autre domaine autorisé l'est uniquement dans un cadre
-(`frame-src`), et seulement celui de l'extracteur.
-
-> Une garantie de confidentialité fausse est pire qu'une garantie absente. Le
-> cachet de la page dit donc « comparaison locale », et non plus « rien n'est
-> envoyé » : l'extraction, elle, passe par un service.
-
-C'est aussi pourquoi les trois lecteurs de fichiers sont écrits à la main dans
-[`moteur.js`](moteur.js), sans aucune bibliothèque tierce :
-
-| Format | Comment il est lu |
-|---|---|
-| **CSV** | délimiteur deviné, guillemets, retours à la ligne dans les champs, UTF-8 ou Windows-1252 |
-| **XLS** | BIFF8 dans un conteneur OLE — FAT, répertoire, mini-flux, puis les enregistrements `SST` / `LABELSST` / `NUMBER` / `RK` / `MULRK` / `FORMULA` |
-| **XLSX** | zip + XML, décompressé par `DecompressionStream` (natif) |
-
-Zéro dépendance : rien ne peut casser parce qu'un CDN a bougé, et aucun code
-tiers ne voit passer les données.
+Quelques patronymes réels subsistent dans `docs/` et dans les assertions de
+`site/test_moteur.js` : ce sont les cas d'étude qui ont fondé les règles, et les
+anonymiser rendrait le raisonnement incompréhensible. Le contrôle les tolère **là
+et seulement là** ; ailleurs, leur présence est traitée comme une fuite et bloque
+la publication.
 
 ---
 
-## Ce que l'outil vérifie
+## Ce qu'il faut pour travailler
 
-| Contrôle | Ce qu'il compare | Ce qui fait foi |
-|---|---|---|
-| **Montant en chiffres** | chèque et bon de commande | **la référence, toujours** |
-| **Somme en lettres** | le manuscrit converti en nombre | rien — *affichée, hors calcul* |
-| **Bon de commande ≠ chèque** | total commandé ⇄ chèque joint | le chèque |
-| **Chèque ≠ saisie SUSI** | le cœur du contrôle | le chèque → SUSI est corrigé |
-| **Identité** | nom et n° client entre bon de commande et SUSI | le bon de commande |
-| **Rien d'oublié** | client non saisi · saisie sans justificatif · page non extraite | — |
+### Les données, à récupérer séparément
 
-### La case en chiffres du chèque
-
-L'extracteur rend trois colonnes qui changent tout :
-
-| Colonne | Contenu |
+| Dossier attendu | Contenu |
 |---|---|
-| `montant_chiffres` | la case en chiffres, à droite du chèque — « 64,87 € » |
-| `montant_verifie` | le montant confirmé après recoupement par l'extracteur |
-| `montant_concordance` | `true` / `false` : les lettres et la case s'accordent-elles |
+| `cp afm/` | les PDF de bons de commande et les exports SUSI `.xls`, par lot |
+| `site/extraction_essai.csv` | un extrait d'export de l'extracteur, pour les tests |
 
-La référence se prend du plus sûr au moins sûr : `montant_verifie`, puis
-`montant_chiffres`, puis l'ancien champ `amount`. Jamais les lettres.
+Sans ces fichiers, `site/test_moteur.js` ne peut pas tourner : il lit les **vrais**
+exports SUSI, parce qu'un test sur des données inventées ne prouve rien sur un
+format binaire.
 
-Sur le chèque du Crédit Mutuel des captures, l'extracteur n'a pas lu les « 87 cts »
-manuscrits : les lettres donnent 64,00 €, la case donne **64,87 €**. C'est 64,87 €
-qui est retenu. Sans la case, l'outil aurait proposé de corriger SUSI de 87 centimes
-dans le mauvais sens.
+### Les secrets, jamais dans le dépôt
 
-**La discordance ne devient un constat que si le chiffre est la seule source.**
-Quand la case, le total du bon de commande et la saisie SUSI disent la même chose,
-le montant est confirmé trois fois et l'illisibilité des lettres n'y change rien —
-alerter là aurait noyé l'agent sous des signaux sans objet. Dès que SUSI diverge,
-en revanche, la discordance est signalée avec la page à relire.
-
-Un champ `montant_concordance` **absent** vaut `null`, jamais `false` : « l'extracteur
-ne s'est pas prononcé » n'est pas « les montants ne concordent pas ». Les anciens
-exports, sans ces colonnes, continuent de fonctionner à l'identique.
-
-### Aucune source seule ne corrige contre deux sources qui s'accordent
-
-Relevé en production sur **BRISSON RENE** : la case du chèque est lue `387,88`, le
-bon de commande dit `38,88`, SUSI dit `38,88`, les lettres disent
-« Trente huit euros ». Un chiffre de trop à la lecture est infiniment plus probable
-qu'une double erreur de saisie identique — et l'outil proposait pourtant de créditer
-**349,00 € de plus**.
-
-C'est le miroir exact du cas DECOUFLEY. « Les chiffres font foi » reste vrai ; cela
-ne dispense pas de compter les témoins.
-
-| Situation | Décision |
+| Variable | Pour quoi |
 |---|---|
-| bon de commande **=** SUSI, chèque différent | **aucune correction** — `À VÉRIFIER : montant en chiffres du chèque douteux`, avec la page à relire |
-| chèque **=** bon de commande, SUSI différent | **correction** — SUSI est le seul en tort |
-| pas de bon de commande | **correction** — le chèque garde son autorité |
-
-Un seul constat est émis dans le cas douteux : signaler en plus la discordance
-lettres/chiffres et l'écart bon de commande/chèque serait dire trois fois la même
-chose.
-
-### Le montant en chiffres fait foi
-
-La référence est le montant **en chiffres** du chèque, à défaut le total du bon de
-commande : les deux sont extraits en chiffres, donc exacts. La somme en toutes
-lettres est **lue, affichée et exportée, mais n'entre jamais dans le calcul** — un
-désaccord avec les chiffres est signalé `≠ chiffres`, sans rien corriger.
-
-C'est une leçon de terrain : sur un chèque de 48,88 €, l'OCR avait rendu
-`quarante huit E. quatres`, lu 48,04 €. Le bon de commande et SUSI portaient tous
-deux 48,88 € — tout concordait, et l'outil proposait pourtant de corriger une
-saisie juste. Faire modifier une donnée correcte est plus grave que manquer une
-anomalie.
-
-Les montants sont comptés en **centimes entiers** : additionner cinquante sommes à
-deux décimales en flottant déplace une décimale (50 × 48,88 donnait
-2 444,000000000003). Aucune décimale n'est arrondie.
-
-### La lecture des sommes en toutes lettres
-
-Le convertisseur tolère les fautes de plume, parce que les clients en font :
-
-| Écrit sur le chèque | Lu |
-|---|---|
-| `cinquante neuf euros et soixante dix sept` | 59,77 € |
-| `quarantes six euros et quatres vingt huits centimes` | 46,88 € |
-| `QUARANTE DEUX FURS et 88 ccNTiMES` | 42,88 € |
-| `cent quarante deux euro 82/cts` | 142,82 € |
-| `trauti siz Euro 98` | **illisible** — signalé, jamais deviné |
-
-Chaque mot est rapproché du dictionnaire à une ou deux lettres près. Quand la
-partie en euros reste illisible, l'outil le dit au lieu d'inventer un montant.
-
-### Le nom du client vient du bon de commande, jamais du chèque
-
-| Source | Ce qu'elle donne | Usage |
-|---|---|---|
-| **bon de commande** | `Monsieur Francois VITRY` — civilité, prénom, patronyme | **le nom retenu** |
-| SUSI | `VITRY FRANCOIS` — tronqué à la largeur de la colonne | à défaut |
-| chèque | `M OU MME GERARD CYMERMAN` — le **titulaire du compte** | **jamais** |
-
-Un chèque ne porte pas le nom du client : il porte celui du **titulaire du compte**.
-Ce peut être le conjoint, ou deux personnes distinctes —
-`MME COFFIN ARLETTE OU MME CATHERINE DELACOTTE`. Le présenter comme le client de la
-commande serait faux au regard du métier, pas seulement inélégant.
-
-Quand ni le bon de commande ni SUSI ne livrent de nom, l'outil **ne bricole pas** :
-il l'écrit et renvoie à la page à lire —
-`(nom non lu sur le bon de commande — page 38)` ou
-`(bon de commande absent du PDF — chèque page 31)`.
-
-Le nom du chèque n'est pas perdu pour autant : il reste dans la colonne
-`Nom porté par le chèque (titulaire du compte)`, et le poste *Clients non saisis*
-le cite dans son détail. Une colonne `Origine du nom` dit d'où vient chaque nom
-affiché — `bon de commande` ou `SUSI`.
-
-Le chèque étant libellé à l'ordre du destinataire, l'extraction range son nom
-tantôt dans `nom_client`, tantôt dans `beneficiary_name`, et l'OCR le déforme sans
-cesse. Le moteur écarte toute la famille de variantes (`Athas Formen`, `D'ATLAS`,
-`Atlas for Men Ill`) et retient le champ qui reste.
-
-### Un chèque ne devient pas un bon de commande
-
-`num_client` était un indice décisif de bon de commande. Or l'extracteur peut le
-lire aussi sur un chèque : le chèque devenait alors un bon de commande, la paire se
-défaisait, et le « nom du bon de commande » affiché était en réalité celui du
-chèque. Chaque camp est désormais défini par ce qui **n'existe que de son côté** :
-
-| Bon de commande | Chèque |
-|---|---|
-| articles, n° de commande, code avantage, montant d'articles, frais d'envoi | n° de chèque, somme en lettres, case en chiffres, n° de compte, code guichet |
-
-Quand les deux jeux d'indices apparaissent, **les articles l'emportent** — un chèque
-n'en a jamais. `num_client` n'arbitre plus qu'à défaut de tout le reste.
-
-### Le rapprochement
-
-En **passes globales**, du plus sûr au moins sûr : numéro client, puis patronyme
-et montant, puis patronyme, puis montant et un mot commun, puis montant seul.
-Une passe gloutonne, client par client, échangerait deux personnes de même
-montant.
+| `AI_INTEGRATIONS_GEMINI_API_KEY` | l'extracteur (fournie par Replit) |
+| `AI_INTEGRATIONS_GEMINI_BASE_URL` | idem |
+| `ANTHROPIC_API_KEY` | `local/ocr_bdc.py`, lecture des chèques par vision |
+| `N8N_KEY` | les générateurs de `n8n/` |
 
 ---
 
-## Le pont entre les deux totaux
+## Les trois composants
 
-Deux totaux qui ne tombent pas juste ne disent rien tant qu'on n'a pas nommé la
-différence. L'outil la décompose poste par poste et **vérifie que la somme
-retombe au centime** :
+### `site/` — le contrôle des remises
 
-```
-  Total des chèques lus                                     2 535,77 €
-+ Montants mal saisis                                            + …
-+ Chèques dont le montant n'a pas été lu                         + …
-− Clients non saisis dans SUSI                                   − …
-+ Saisies sans bon de commande retrouvé                          + …
-= Total saisi SUSI                                        2 558,62 €
-  ✓ Contrôle : résidu 0,00 €
-```
+Une page statique, **sans aucune dépendance**. Les trois lecteurs de fichiers sont
+écrits à la main :
 
-Le poste **Clients non saisis dans SUSI** s'ouvre de lui-même et nomme chaque
-client, y compris ceux dont le montant n'a pas été extrait : ceux-là pèsent zéro
-dans les deux totaux, et passaient donc inaperçus — alors qu'un paiement *ni
-saisi, ni chiffré* est le cas le plus grave que ce contrôle puisse produire.
-Quand il n'y a personne, l'outil l'affirme au lieu de rester muet.
-
-Chaque poste s'ouvre sur les clients concernés, nom par nom. L'identité est
-démontrable : chaque ligne SUSI est comptée une fois et une seule, donc la somme
-retombe forcément sur le total SUSI. Si un résidu apparaît, il s'affiche en
-rouge — c'est un défaut du programme, pas une subtilité comptable.
-
-> **Les deux totaux ne sont pas de même nature.** Celui de SUSI est un total de
-> contrôle, à confronter au bordereau de remise. Celui des chèques n'est que la
-> somme de ce que la lecture a su lire : chaque montant non extrait le diminue
-> silencieusement. L'outil affiche donc aussi combien de chèques ont un montant
-> lisible, et refuse de qualifier l'écart de « réel » tant que la couverture est
-> incomplète.
-
----
-
-## Reprendre le résultat sur son poste
-
-Deux téléchargements, qui emportent **tout** le résultat quel que soit le filtre
-affiché :
-
-| Format | Contenu |
+| Format | Comment |
 |---|---|
-| **Excel** `.xlsx` | cinq feuilles. La première, **`SUSI corrigé`**, reproduit l'export SUSI à l'identique. Suivent *Constats*, *Écart des totaux*, *Clients non saisis*, *Synthèse*. Montants en **vrais nombres**, en-tête figé, filtre automatique. |
-| **CSV** | le même tableau `SUSI corrigé`, séparateur `;`, marque UTF-8 pour Excel français |
+| CSV | délimiteur deviné, guillemets, retours à la ligne, UTF-8 ou Windows-1252 |
+| XLS | BIFF8 dans un conteneur OLE — FAT, répertoire, mini-flux, `SST` / `LABELSST` / `NUMBER` / `RK` / `MULRK` / `FORMULA` |
+| XLSX | zip + XML, décompressé par `DecompressionStream` |
 
-Dans le panneau de détail, la somme en lettres s'affiche **dans son texte** —
-`Soixante quatre euros et 87 cts` — parce que c'est cela que l'agent compare à
-l'image du chèque ; le nombre qu'on en tire passe en mention. La ligne
-`En chiffres` précise sa source : *case à droite du chèque*.
+Un écrivain `.xlsx` est également écrit de zéro : zip en méthode stockée, XML
+SpreadsheetML, remplissages et bordures.
 
-### La feuille `SUSI corrigé`
-
-Même mise en page que l'export d'origine : le bloc d'en-tête du lot, l'en-tête du
-détail à la même ligne, la ligne `Total`. L'agent retrouve le fichier qu'il
-connaît et peut le comparer colonne par colonne.
-
-| Couleur | Signification |
-|---|---|
-| 🟩 **vert** | montant **corrigé** — il était mal saisi dans SUSI |
-| 🟥 **rouge** | ligne **ajoutée** — client présent dans le PDF, absent de SUSI |
-| 🟧 orange | lignes de total |
-
-Les lignes ajoutées vont en **fin de tableau**, jamais insérées au milieu : elles
-n'existent pas dans l'original et ne doivent pas se faire passer pour des lignes
-d'origine.
-
-Six colonnes sont ajoutées **après** celles de SUSI — jamais au milieu, pour que
-les colonnes d'origine gardent leur place :
-
-| Colonne | Contenu |
-|---|---|
-| `Statut correction` | `CORRIGÉ` · `À SAISIR — absent de SUSI` · `SANS BON DE COMMANDE` |
-| **`Page PDF — chèque`** | **la page exacte du chèque dans le PDF** |
-| **`Page PDF — bon de commande`** | **la page exacte du bon de commande** |
-| `Nom complet (bon de commande)` | `Monsieur Francois VITRY`, là où SUSI tronque |
-| **`Chèque — case en chiffres`** | **`montant_chiffres` : la case à droite du chèque** |
-| **`Chèque — somme en toutes lettres`** | **le texte entier : `Soixante quatre euros et 87 cts`** |
-| `Lettres = chiffres ?` | `oui` · `NON — à vérifier` |
-| `Montant SUSI d'origine` | ce que SUSI portait avant correction |
-| `Écart (€)` | de combien |
-| `Explication` | en une phrase |
-
-L'ordre suit les questions de l'agent : qu'est-ce qui cloche, où regarder, qui
-est-ce, que dit le chèque en chiffres, que dit-il en lettres, les deux
-s'accordent-ils, qu'avait SUSI, de combien, pourquoi.
-
-La somme en lettres est écrite **en entier**, telle que lue sur le chèque — pas
-convertie en nombre. C'est ce texte que l'agent compare à l'image. La conversion en
-nombre reste disponible dans la feuille *Constats*, colonne
-`Chèque — lettres, converties en nombre`.
-
-Ces trois colonnes sont remplies dès qu'un chèque a été apparié, corrigé ou non :
-un contrôle par échantillon sur une ligne conforme fait partie du métier.
-
-### Deux colonnes de page, et non une
-
-Un montant se contrôle sur la page du **chèque**, un nom ou un numéro de commande
-sur celle du **bon de commande**. « pages 41 / 42 » obligeait l'agent à ouvrir les
-deux ; « chèque 41, bon 42 » l'envoie directement au bon endroit.
-
-Les pages figurent aussi sur les lignes **conformes** : l'agent doit pouvoir
-vérifier n'importe quelle ligne, pas seulement celles qui clochent. Une ligne SUSI
-sans bon de commande rapproché reste vide — aucune page n'est inventée.
-
-Elles sortent en **nombres au format General** : « 41 » et non « 41,00 », et la
-colonne se trie. Les feuilles *Constats*, *Écart des totaux* et *Clients non
-saisis* les portent également.
-
-Trois lignes ferment le tableau :
-
-```
-Total                          2 530,31 €    ← somme EXACTE des montants corrigés
-Total SUSI d'origine           2 451,81 €
-Écart apporté par la correction   +78,50 €    ← 1 montant corrigé, 1 client à saisir
-```
-
-Le total est compté en **centimes entiers**, et un test vérifie qu'il égale
-exactement la somme des lignes de la feuille — pas à un centime près : à l'unité.
-
-En CSV les couleurs n'existent pas : la colonne `Statut correction` porte
-l'information à leur place (`CORRIGÉ`, `À SAISIR — absent de SUSI`).
-
-Le nom du fichier porte le lot et la date — `controle-P275075-2026-08-04.xlsx` —
-pour qu'un agent enchaînant les lots n'écrase pas son fichier précédent.
-
-L'écrivain `.xlsx` est écrit de zéro, comme les lecteurs : zip en méthode
-« stockée », donc aucune dépendance à une bibliothèque de compression, et du XML
-SpreadsheetML. Le test relit le classeur produit avec le lecteur `.xlsx` du
-moteur : deux codes indépendants qui s'accordent, c'est la seule vérification qui
-vaille sans lancer Excel.
-
----
-
-## Ce dépôt ne contient aucune donnée client
-
-Trois fichiers, et rien d'autre :
-
-| Fichier | Rôle |
-|---|---|
-| [`index.html`](index.html) | l'interface |
-| [`moteur.js`](moteur.js) | toute la logique, sans accès au DOM |
-| [`vercel.json`](vercel.json) | les en-têtes de sécurité |
-
-Les jeux d'essai — extraction réelle, exports SUSI, et la suite de tests dont
-les assertions nomment de vrais clients — **restent hors du dépôt**, sur le poste
-de travail. Le script de construction refuse de publier un fichier contenant un
-patronyme témoin.
-
-## Développement
+Pourquoi sans bibliothèque : les fichiers ne quittent pas le navigateur, aucun code
+tiers ne les voit passer, et rien ne casse parce qu'un CDN a bougé.
 
 ```bash
-node site/test_moteur.js   # 102 verifications du calcul, sur les fixtures locales
-node site/verifier.js      # revue statique de la page
-node site/construire.js    # regenere depot/ et la version autonome
+node site/test_moteur.js      # 222 vérifications du calcul
+node site/verifier.js         # revue statique de la page
+node site/construire.js       # regénère depot/ et la version autonome
+node site/assembler_depot.js  # regénère ce dépôt-ci
 ```
 
-`verifier.js` contrôle ce qu'aucun test de calcul ne voit : un identifiant renommé
-dans le HTML mais pas dans le script, une fonction du moteur appelée sous un nom
-qui n'existe plus, un jeton défini dans un thème et pas dans l'autre, une classe
-CSS qui ne s'applique plus à rien, un cadre vers un domaine que la politique de
-sécurité n'autorise pas, un nom de client dans un fichier publié. Rien de tout
-cela ne casse un test — et tout cela casse la page chez l'agent.
+`site/moteur.js` ne touche jamais au DOM : toute la logique y est testable sous
+Node. `site/index.html` ne fait que l'afficher.
 
-Vercel déploie automatiquement à chaque poussée sur `main`.
+### `extracteur/` — AI PDF Extractor
+
+Le projet Replit, tel qu'il tourne. `server/pdf-processor.ts` convertit les pages
+avec `pdftoppm` (poppler, binaire natif) puis appelle **Gemini 2.5 Flash** page par
+page, six en parallèle, avec reprise exponentielle sur les erreurs de débit.
+
+```bash
+cd extracteur && npm install && npm run dev
+```
+
+`node_modules`, `dist` et `attached_assets` ne sont pas ici — le premier se
+reconstruit, le dernier contient un vrai bon de commande client.
+
+Il tourne aussi sur Replit :
+`git+ssh://git@ssh.riker.replit.dev:/home/runner/workspace`
+
+### `n8n/` — les workflows
+
+Générateurs Python de workflows n8n, poussés par l'API publique de l'instance.
+`n8n_procedure_v3.py` est le contrôle planifié ; `n8n_resultat.py` ajoute la couche
+de restitution. Voir [`docs/N8N.md`](docs/N8N.md).
+
+---
+
+## Les règles métier, et pourquoi
+
+Elles ont toutes été apprises sur des cas réels. Chacune a un test de régression.
+
+| Règle | Le cas qui l'a imposée |
+|---|---|
+| **Le montant en chiffres fait foi ; les lettres sont une indication** | un chèque de 48,88 € dont l'OCR a rendu `quarante huit E. quatres`, lu 48,04 € — l'outil proposait de corriger une saisie juste |
+| **La case en chiffres du chèque prime sur `amount`** | un chèque de 64,87 € dont les « 87 cts » manuscrits n'ont pas été lus |
+| **Aucune source seule ne corrige contre deux sources concordantes** | une case lue `387,88` quand le bon de commande et SUSI disaient tous deux `38,88` — 349 € d'erreur évités |
+| **Le nom du client vient du bon de commande, jamais du chèque** | un chèque porte le **titulaire du compte** : `MME COFFIN ARLETTE OU MME CATHERINE DELACOTTE` |
+| **L'identité du bon de commande prime dans le rapprochement** | un chèque au nom de M. BERTRAND rapprochait M. ZOLTANESCU d'une « BERTRAND ANNIE » |
+| **Les montants se comptent en centimes entiers** | 50 × 48,88 en flottants donnait 2 444,000000000003 |
+| **On corrige quand les fusions de E et F couvrent les mêmes lignes** | un seuil en euros bloquait à tort une correction de 24,19 € |
+
+Détail et démonstrations : [`docs/RAPPORT.md`](docs/RAPPORT.md).
+
+---
+
+## Documentation
+
+| Fichier | Sujet |
+|---|---|
+| [`docs/RAPPORT.md`](docs/RAPPORT.md) | l'analyse des lots, l'écart de 0,64 €, la cause racine |
+| [`docs/PIPELINE.md`](docs/PIPELINE.md) | la chaîne locale → n8n |
+| [`docs/N8N.md`](docs/N8N.md) | les workflows, nœud par nœud |
+| [`docs/SORTIE.md`](docs/SORTIE.md) | le classeur de sortie et le journal |
+| [`docs/SITE.md`](docs/SITE.md) | le site de contrôle |
+
+## Périmètre à respecter
+
+- Onglets **`AA *`** uniquement. Les onglets `OUT *` appartiennent au partenaire.
+- La colonne **I « Commentaire AA »** est réservée aux notes de l'agent ;
+  l'automatisation n'y écrit jamais.
+- La colonne **J « Retour OUT »** appartient au partenaire.
+- Le classeur de suivi est **lu, jamais écrit** : les corrections sont produites
+  dans un classeur de sortie.
 
 ## Licence
 
