@@ -719,6 +719,14 @@
     mode: ['mode reglement', 'mode paiement'], id: ['id']
   };
 
+  /* Les libelles de l'en-tete du lot, tels qu'ils apparaissent dans l'export. */
+  var COLONNES_LOT = {
+    pays: ['pays'], lot: ['lot'], operatrice: ['operatrice'],
+    nbPaiement: ['nb paiement'], nbAnnulation: ['nb annulation'],
+    montantLot: ['montant lot'], devise: ['devise'],
+    mode: ['mode paiement', 'mode reglement']
+  };
+
   function cleColonne(t) {
     return sansAccent(t).replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
   }
@@ -744,19 +752,32 @@
       throw new Error('Aucune ligne de detail client trouvee. Un export SUSI doit contenir les colonnes « Nom client » et « Montant paiement ».');
     }
 
-    /* En-tete du lot, plus haut dans la feuille : Lot, Nb paiement, Montant lot. */
-    var enteteLot = {};
+    /* En-tete du lot, plus haut dans la feuille. On releve la carte de ses
+       colonnes aussi, pour pouvoir plus tard reconstruire ce bloc a l'identique. */
+    var enteteLot = {}, indexLot = {}, ligneLot = -1;
     for (var h = 0; h < ligneEntete; h++) {
       var cl = (grille[h] || []).map(cleColonne);
-      var iLot = cl.indexOf('lot'), iNb = cl.indexOf('nb paiement'), iMt = cl.indexOf('montant lot');
-      if (iLot >= 0 && iMt >= 0 && grille[h + 1]) {
-        enteteLot = {
-          lot: String((grille[h + 1][iLot] == null ? '' : grille[h + 1][iLot])).trim(),
-          nbPaiement: montant(grille[h + 1][iNb]),
-          montantLot: montant(grille[h + 1][iMt])
-        };
-        break;
-      }
+      if (cl.indexOf('montant lot') < 0) continue;
+      var trouveL = {};
+      Object.keys(COLONNES_LOT).forEach(function (champ) {
+        COLONNES_LOT[champ].forEach(function (libelle) {
+          var c = cl.indexOf(libelle);
+          if (c >= 0 && trouveL[champ] === undefined) trouveL[champ] = c;
+        });
+      });
+      var v = grille[h + 1] || [];
+      var lu = function (champ) {
+        return trouveL[champ] === undefined ? '' : String(v[trouveL[champ]] == null ? '' : v[trouveL[champ]]).trim();
+      };
+      enteteLot = {
+        pays: lu('pays'), lot: lu('lot'), operatrice: lu('operatrice'),
+        devise: lu('devise') || 'EUR', mode: lu('mode'),
+        nbPaiement: montant(lu('nbPaiement')),
+        nbAnnulation: montant(lu('nbAnnulation')),
+        montantLot: montant(lu('montantLot'))
+      };
+      indexLot = trouveL; ligneLot = h;
+      break;
     }
 
     var lignes = [];
@@ -770,6 +791,9 @@
       lignes.push({
         source: nomFichier || '',
         ligneFeuille: d + 1,
+        pays: String((l[index.pays] == null ? '' : l[index.pays])).trim(),
+        operatrice: String((l[index.operatrice] == null ? '' : l[index.operatrice])).trim(),
+        devise: String((l[index.devise] == null ? '' : l[index.devise])).trim() || 'EUR',
         lot: String((l[index.lot] == null ? '' : l[index.lot])).trim(),
         date: String((l[index.date] == null ? '' : l[index.date])).trim(),
         idClient: normaliserId(l[index.idClient]),
@@ -782,7 +806,15 @@
         motsNom: ensembleNom(nom)
       });
     }
-    return { fichier: nomFichier || '', enteteLot: enteteLot, lignes: lignes };
+    return {
+      fichier: nomFichier || '', enteteLot: enteteLot, lignes: lignes,
+      /* De quoi reconstruire l'export a l'identique */
+      index: index, indexLot: indexLot,
+      ligneEntete: ligneEntete, ligneLot: ligneLot,
+      nbColonnes: grille.reduce(function (a, r) { return Math.max(a, (r || []).length); }, 0),
+      entetesDetail: (grille[ligneEntete] || []).slice(),
+      entetesLot: ligneLot >= 0 ? (grille[ligneLot] || []).slice() : []
+    };
   }
 
   /** Les identifiants SUSI arrivent en flottant (« 14157479.0 ») et les bons de
@@ -1499,7 +1531,9 @@
     return { texte: valeur == null ? '' : String(valeur), style: gras ? 1 : 0 };
   }
 
-  function feuilleXML(lignes) {
+  function feuilleXML(lignes, options) {
+    var opt = options || {};
+    var figer = opt.figer === undefined ? 1 : opt.figer;   /* 0 = ne rien figer */
     var nbCol = lignes.reduce(function (a, l) { return Math.max(a, l.length); }, 1);
     var largeurs = [];
     for (var c = 0; c < nbCol; c++) {
@@ -1526,17 +1560,46 @@
       return '<row r="' + (i + 1) + '">' + cellules + '</row>';
     }).join('');
 
-    var etendue = 'A1:' + colonneExcel(nbCol - 1) + Math.max(1, lignes.length);
+    var derniere = Math.max(1, lignes.length);
+    var etendue = 'A1:' + colonneExcel(nbCol - 1) + derniere;
+    var plageFiltre = opt.filtre === false ? null
+      : 'A' + (opt.entete || 1) + ':' + colonneExcel(nbCol - 1) + derniere;
     return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
       + '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
       + '<dimension ref="' + etendue + '"/>'
       + '<sheetViews><sheetView workbookViewId="0">'
-      + '<pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/>'
+      + (figer > 0
+         ? '<pane ySplit="' + figer + '" topLeftCell="A' + (figer + 1)
+           + '" activePane="bottomLeft" state="frozen"/>' : '')
       + '</sheetView></sheetViews>'
       + '<cols>' + largeurs.join('') + '</cols>'
       + '<sheetData>' + corps + '</sheetData>'
-      + '<autoFilter ref="' + etendue + '"/>'
+      + (plageFiltre ? '<autoFilter ref="' + plageFiltre + '"/>' : '')
       + '</worksheet>';
+  }
+
+  /* Les styles du classeur. L'index d'un `xf` est ce que porte l'attribut `s`
+     d'une cellule ; on les nomme pour ne pas ecrire des chiffres nus partout. */
+  var ST = {
+    texte: 0, gras: 1, nombre: 2, grasNombre: 3, entete: 4,
+    rougeT: 5, rougeN: 6, vertT: 7, vertN: 8, totalT: 9, totalN: 10
+  };
+  var PAIRE = {
+    '':       [ST.texte, ST.nombre],
+    gras:     [ST.gras, ST.grasNombre],
+    entete:   [ST.entete, ST.entete],
+    rouge:    [ST.rougeT, ST.rougeN],
+    vert:     [ST.vertT, ST.vertN],
+    total:    [ST.totalT, ST.totalN]
+  };
+
+  /** Une cellule coloree : le style texte ou nombre est choisi tout seul. */
+  function cc(valeur, couleur) {
+    var pr = PAIRE[couleur || ''];
+    if (typeof valeur === 'number' && isFinite(valeur)) {
+      return { nombre: valeur, style: pr[1] };
+    }
+    return { texte: valeur == null ? '' : String(valeur), style: pr[0] };
   }
 
   var STYLES = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
@@ -1545,14 +1608,44 @@
     + '<fonts count="2">'
     + '<font><sz val="11"/><name val="Calibri"/></font>'
     + '<font><b/><sz val="11"/><name val="Calibri"/></font></fonts>'
-    + '<fills count="2"><fill><patternFill patternType="none"/></fill>'
-    + '<fill><patternFill patternType="gray125"/></fill></fills>'
-    + '<borders count="1"><border/></borders>'
+    /* 0 aucun, 1 gray125 (exige par le format), 2 khaki d'en-tete,
+       3 rouge pale, 4 vert pale, 5 orange de total */
+    + '<fills count="6">'
+    + '<fill><patternFill patternType="none"/></fill>'
+    + '<fill><patternFill patternType="gray125"/></fill>'
+    + '<fill><patternFill patternType="solid"><fgColor rgb="FFD8D0A0"/>'
+    + '<bgColor indexed="64"/></patternFill></fill>'
+    + '<fill><patternFill patternType="solid"><fgColor rgb="FFF4C7C3"/>'
+    + '<bgColor indexed="64"/></patternFill></fill>'
+    + '<fill><patternFill patternType="solid"><fgColor rgb="FFCDE8D3"/>'
+    + '<bgColor indexed="64"/></patternFill></fill>'
+    + '<fill><patternFill patternType="solid"><fgColor rgb="FFFFC000"/>'
+    + '<bgColor indexed="64"/></patternFill></fill>'
+    + '</fills>'
+    + '<borders count="2"><border/>'
+    + '<border><left style="thin"><color rgb="FFB0B0B0"/></left>'
+    + '<right style="thin"><color rgb="FFB0B0B0"/></right>'
+    + '<top style="thin"><color rgb="FFB0B0B0"/></top>'
+    + '<bottom style="thin"><color rgb="FFB0B0B0"/></bottom></border></borders>'
     + '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
-    + '<cellXfs count="3">'
-    + '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
-    + '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>'
-    + '<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>'
+    + '<cellXfs count="11">'
+    + '<xf numFmtId="0" fontId="0" fillId="0" borderId="1" applyBorder="1"/>'
+    + '<xf numFmtId="0" fontId="1" fillId="0" borderId="1" applyFont="1" applyBorder="1"/>'
+    + '<xf numFmtId="164" fontId="0" fillId="0" borderId="1" applyNumberFormat="1" applyBorder="1"/>'
+    + '<xf numFmtId="164" fontId="1" fillId="0" borderId="1" applyNumberFormat="1"'
+    + ' applyFont="1" applyBorder="1"/>'
+    + '<xf numFmtId="0" fontId="1" fillId="2" borderId="1" applyFont="1" applyFill="1"'
+    + ' applyBorder="1" applyAlignment="1"><alignment horizontal="center" wrapText="1"/></xf>'
+    + '<xf numFmtId="0" fontId="0" fillId="3" borderId="1" applyFill="1" applyBorder="1"/>'
+    + '<xf numFmtId="164" fontId="0" fillId="3" borderId="1" applyNumberFormat="1"'
+    + ' applyFill="1" applyBorder="1"/>'
+    + '<xf numFmtId="0" fontId="0" fillId="4" borderId="1" applyFill="1" applyBorder="1"/>'
+    + '<xf numFmtId="164" fontId="0" fillId="4" borderId="1" applyNumberFormat="1"'
+    + ' applyFill="1" applyBorder="1"/>'
+    + '<xf numFmtId="0" fontId="1" fillId="5" borderId="1" applyFont="1" applyFill="1"'
+    + ' applyBorder="1"/>'
+    + '<xf numFmtId="164" fontId="1" fillId="5" borderId="1" applyNumberFormat="1"'
+    + ' applyFont="1" applyFill="1" applyBorder="1"/>'
     + '</cellXfs>'
     + '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>'
     + '</styleSheet>';
@@ -1602,13 +1695,286 @@
       { nom: 'xl/styles.xml', contenu: utf8(STYLES) }
     ];
     feuilles.forEach(function (f, i) {
-      entrees.push({ nom: 'xl/worksheets/sheet' + (i + 1) + '.xml', contenu: utf8(feuilleXML(f.lignes)) });
+      entrees.push({ nom: 'xl/worksheets/sheet' + (i + 1) + '.xml',
+                     contenu: utf8(feuilleXML(f.lignes, f.options)) });
     });
     return zipStocke(entrees);
   }
 
-  /** Le classeur complet du controle : quatre feuilles, tout le resultat. */
-  function exporterXLSX(resultat) {
+
+  /* ================================================================
+     11 ter. La feuille « SUSI corrige »
+     ----------------------------------------------------------------
+     Meme mise en page que l'export SUSI : le bloc d'en-tete du lot, une ligne
+     vide, l'en-tete du detail, les paiements, la ligne Total. L'agent retrouve
+     donc le fichier qu'il connait, corrige, et peut le comparer colonne par
+     colonne avec l'original.
+
+     Trois colonnes sont ajoutees APRES celles de SUSI — jamais au milieu, pour
+     que les colonnes d'origine restent a leur place : le statut, le montant
+     d'avant, l'ecart, et l'explication.
+
+     Couleurs :
+       vert  = montant corrige (il etait mal saisi)
+       rouge = ligne AJOUTEE, client present dans le PDF mais absent de SUSI
+
+     Les lignes ajoutees vont en FIN de tableau. Les inserer au milieu les ferait
+     passer pour des lignes d'origine, ce qu'elles ne sont pas.
+     ================================================================ */
+
+  var IX_DEFAUT = { pays: 1, date: 3, lot: 5, operatrice: 6, idClient: 7, nom: 9,
+    paiement: 12, annulation: 15, net: 16, devise: 17, mode: 18, id: 19 };
+  var IXL_DEFAUT = { pays: 1, lot: 3, operatrice: 5, nbPaiement: 6,
+    nbAnnulation: 7, montantLot: 8, devise: 10, mode: 11 };
+
+  function grilleSusiCorrige(resultat, susi) {
+    var modele = susi[0] || {};
+    var ix = modele.index || IX_DEFAUT;
+    var ixl = modele.indexLot || IXL_DEFAUT;
+    var nbSusi = Math.max(modele.nbColonnes || 20, 20);
+    var C = { statut: nbSusi, avant: nbSusi + 1, ecart: nbSusi + 2, expl: nbSusi + 3 };
+    var largeur = nbSusi + 4;
+
+    var vide = function () {
+      var l = [];
+      for (var i = 0; i < largeur; i++) l.push(null);
+      return l;
+    };
+    var pose = function (l, col, valeur, couleur) {
+      if (col === undefined || col < 0) return;
+      l[col] = cc(valeur, couleur);
+    };
+
+    /* --- quel lien pour quelle ligne SUSI --- */
+    var lienDe = new Map();
+    resultat.rapprochement.liens.forEach(function (l) { lienDe.set(l.susi, l); });
+
+    /* --- le detail, dans l'ordre du fichier d'origine --- */
+    var detail = [], parLot = {};
+    susi.forEach(function (f) {
+      f.lignes.slice().sort(function (a, b) { return a.ligneFeuille - b.ligneFeuille; })
+        .forEach(function (li) {
+          var lien = lienDe.get(li);
+          var ref = lien ? valeurRetenue(lien.paire) : null;
+          var corrige = ref != null && cts(ref) !== cts(li.net);
+          var finalMt = corrige ? ref : li.net;
+          var couleur = corrige ? 'vert' : '';
+
+          var l = vide();
+          pose(l, ix.pays, li.pays, couleur);
+          pose(l, ix.date, li.date, couleur);
+          pose(l, ix.lot, li.lot, couleur);
+          pose(l, ix.operatrice, li.operatrice, couleur);
+          pose(l, ix.idClient, li.idClient, couleur);
+          pose(l, ix.nom, li.nom, couleur);
+          pose(l, ix.paiement, cts(finalMt) / 100, couleur);
+          pose(l, ix.annulation, cts(li.annulation || 0) / 100, couleur);
+          pose(l, ix.net, cts(finalMt) / 100, couleur);
+          pose(l, ix.devise, li.devise || 'EUR', couleur);
+          pose(l, ix.mode, li.mode, couleur);
+          pose(l, ix.id, li.id, couleur);
+
+          if (corrige) {
+            pose(l, C.statut, 'CORRIGÉ', couleur);
+            pose(l, C.avant, cts(li.net) / 100, couleur);
+            pose(l, C.ecart, (cts(ref) - cts(li.net)) / 100, couleur);
+            pose(l, C.expl, 'Le montant en chiffres vaut ' + eur(ref)
+              + ' € ; SUSI avait enregistré ' + eur(li.net) + ' €.', couleur);
+          } else if (!lien) {
+            pose(l, C.statut, 'SANS BON DE COMMANDE', couleur);
+            pose(l, C.expl, 'Aucun bon de commande ne correspond dans le PDF extrait.', couleur);
+          }
+
+          detail.push(l);
+          var k = li.lot || (f.enteteLot || {}).lot || '?';
+          parLot[k] = parLot[k] || { lot: k, fichier: f, nb: 0, cents: 0, annul: 0 };
+          parLot[k].nb++;
+          parLot[k].cents += cts(finalMt);
+          parLot[k].annul += cts(li.annulation || 0);
+        });
+    });
+
+    /* --- les clients absents de SUSI : lignes ajoutees, en rouge --- */
+    var refLot = (modele.enteteLot || {});
+    var premiere = (modele.lignes || [])[0] || {};
+    var ajoutees = [];
+    resultat.rapprochement.pdfSeuls.forEach(function (pr) {
+      var v = valeurRetenue(pr);
+      var l = vide();
+      pose(l, ix.pays, premiere.pays || refLot.pays || '', 'rouge');
+      pose(l, ix.date, premiere.date || '', 'rouge');
+      pose(l, ix.lot, refLot.lot || '', 'rouge');
+      pose(l, ix.operatrice, premiere.operatrice || refLot.operatrice || '', 'rouge');
+      pose(l, ix.idClient, pr.numClient || '', 'rouge');
+      pose(l, ix.nom, pr.nom || '(nom non lu)', 'rouge');
+      if (v != null) {
+        pose(l, ix.paiement, cts(v) / 100, 'rouge');
+        pose(l, ix.net, cts(v) / 100, 'rouge');
+      } else {
+        pose(l, ix.paiement, 'à chiffrer', 'rouge');
+        pose(l, ix.net, 'à chiffrer', 'rouge');
+      }
+      pose(l, ix.annulation, 0, 'rouge');
+      pose(l, ix.devise, refLot.devise || 'EUR', 'rouge');
+      pose(l, ix.mode, refLot.mode || 'Chèque', 'rouge');
+      pose(l, C.statut, 'À SAISIR — absent de SUSI', 'rouge');
+      pose(l, C.ecart, v != null ? cts(v) / 100 : '', 'rouge');
+      pose(l, C.expl, 'Présent dans le PDF extrait'
+        + (pr.pages.length ? ' (pages ' + pr.pages.join(' / ') + ')' : '')
+        + ', introuvable dans les exports SUSI.'
+        + (v == null ? ' Montant non extrait : à relire sur le PDF.' : ''), 'rouge');
+      ajoutees.push(l);
+    });
+
+    /* --- totaux, comptes en centimes --- */
+    var centsDetail = 0, centsAnnul = 0, centsAjout = 0, nbAjoutChiffres = 0;
+    detail.forEach(function (l) {
+      var c = l[ix.paiement];
+      if (c && c.nombre !== undefined) centsDetail += cts(c.nombre);
+      var a = l[ix.annulation];
+      if (a && a.nombre !== undefined) centsAnnul += cts(a.nombre);
+    });
+    ajoutees.forEach(function (l) {
+      var c = l[ix.paiement];
+      if (c && c.nombre !== undefined) { centsAjout += cts(c.nombre); nbAjoutChiffres++; }
+    });
+    var centsCorrige = centsDetail + centsAjout;
+    var centsOrigine = 0;
+    susi.forEach(function (f) {
+      f.lignes.forEach(function (li) { centsOrigine += cts(li.net) || 0; });
+    });
+
+    /* ================= assemblage ================= */
+    var g = [];
+    var pousser = function (l) { g.push(l); };
+
+    pousser(vide());  /* L1 */
+    pousser(vide());  /* L2 */
+
+    /* En-tete du lot */
+    var eL = vide();
+    var libelles = { pays: 'Pays', lot: 'Lot', operatrice: 'Opératrice',
+      nbPaiement: 'Nb paiement', nbAnnulation: 'Nb annulation',
+      montantLot: 'Montant lot', devise: 'Devise', mode: 'Mode paiement' };
+    Object.keys(libelles).forEach(function (k) { pose(eL, ixl[k], libelles[k], 'entete'); });
+    pousser(eL);
+
+    var lots = Object.keys(parLot).map(function (k) { return parLot[k]; });
+    lots.forEach(function (lo) {
+      var l = vide();
+      var f = lo.fichier.enteteLot || {};
+      pose(l, ixl.pays, f.pays || '');
+      pose(l, ixl.lot, lo.lot);
+      pose(l, ixl.operatrice, f.operatrice || '');
+      pose(l, ixl.nbPaiement, lo.nb);
+      pose(l, ixl.nbAnnulation, f.nbAnnulation == null ? 0 : f.nbAnnulation);
+      pose(l, ixl.montantLot, lo.cents / 100);
+      pose(l, ixl.devise, f.devise || 'EUR');
+      pose(l, ixl.mode, f.mode || 'Chèque');
+      pousser(l);
+    });
+    if (ajoutees.length) {
+      var lA = vide();
+      pose(lA, ixl.lot, '(à saisir)', 'rouge');
+      pose(lA, ixl.nbPaiement, ajoutees.length, 'rouge');
+      pose(lA, ixl.nbAnnulation, 0, 'rouge');
+      pose(lA, ixl.montantLot, centsAjout / 100, 'rouge');
+      pose(lA, ixl.devise, refLot.devise || 'EUR', 'rouge');
+      pousser(lA);
+    }
+
+    var lT = vide();
+    pose(lT, ixl.lot, 'Total', 'total');
+    pose(lT, ixl.nbPaiement, detail.length + ajoutees.length, 'total');
+    pose(lT, ixl.nbAnnulation, 0, 'total');
+    pose(lT, ixl.montantLot, centsCorrige / 100, 'total');
+    pose(lT, ixl.devise, refLot.devise || 'EUR', 'total');
+    pousser(lT);
+
+    var lTT = vide();
+    pose(lTT, ixl.pays, 'TOTAL', 'total');
+    pose(lTT, ixl.lot, lots.length + (ajoutees.length ? 1 : 0), 'total');
+    pose(lTT, ixl.nbPaiement, detail.length + ajoutees.length, 'total');
+    pose(lTT, ixl.montantLot, centsCorrige / 100, 'total');
+    pose(lTT, ixl.devise, refLot.devise || 'EUR', 'total');
+    pousser(lTT);
+
+    pousser(vide());
+    pousser(vide());
+
+    /* En-tete du detail */
+    var eD = vide();
+    var libD = { pays: 'Pays', date: 'Date', lot: 'Lot', operatrice: 'Opératrice',
+      idClient: 'N° Client (CRM ID)', nom: 'Nom client',
+      paiement: 'Montant paiement', annulation: 'Montant annulation',
+      net: 'Montant Net', devise: 'Devise', mode: 'Mode règlement', id: 'ID' };
+    Object.keys(libD).forEach(function (k) { pose(eD, ix[k], libD[k], 'entete'); });
+    pose(eD, C.statut, 'Statut correction', 'entete');
+    pose(eD, C.avant, 'Montant SUSI d’origine', 'entete');
+    pose(eD, C.ecart, 'Écart (€)', 'entete');
+    pose(eD, C.expl, 'Explication', 'entete');
+    var ligneEnteteDetail = g.length + 1;
+    pousser(eD);
+
+    detail.forEach(pousser);
+    ajoutees.forEach(pousser);
+
+    /* La ligne Total du detail : la somme EXACTE des montants corriges. */
+    var lD = vide();
+    pose(lD, ix.pays, 'Total', 'total');
+    pose(lD, ix.lot, detail.length + ajoutees.length, 'total');
+    pose(lD, ix.idClient, detail.length + ajoutees.length, 'total');
+    pose(lD, ix.paiement, centsCorrige / 100, 'total');
+    pose(lD, ix.annulation, centsAnnul / 100, 'total');
+    pose(lD, ix.net, centsCorrige / 100, 'total');
+    pose(lD, ix.devise, refLot.devise || 'EUR', 'total');
+    pose(lD, C.statut, 'TOTAL CORRIGÉ', 'total');
+    pousser(lD);
+
+    /* Deux lignes de controle : d'ou l'on part, ce que la correction change. */
+    var lO = vide();
+    pose(lO, ix.nom, 'Total SUSI d’origine', 'gras');
+    pose(lO, ix.paiement, centsOrigine / 100, 'gras');
+    pose(lO, ix.net, centsOrigine / 100, 'gras');
+    pose(lO, C.expl, susi.reduce(function (a, f) { return a + f.lignes.length; }, 0)
+      + ' lignes lues dans ' + susi.length + ' fichier(s) SUSI', 'gras');
+    pousser(lO);
+
+    var lE = vide();
+    pose(lE, ix.nom, 'Écart apporté par la correction', 'gras');
+    pose(lE, ix.paiement, (centsCorrige - centsOrigine) / 100, 'gras');
+    pose(lE, ix.net, (centsCorrige - centsOrigine) / 100, 'gras');
+    pose(lE, C.expl, detail.filter(function (l) {
+      return l[C.statut] && l[C.statut].texte === 'CORRIGÉ';
+    }).length + ' montant(s) corrigé(s), ' + ajoutees.length + ' client(s) à saisir'
+      + (ajoutees.length !== nbAjoutChiffres
+         ? ' dont ' + (ajoutees.length - nbAjoutChiffres) + ' sans montant' : ''), 'gras');
+    pousser(lE);
+
+    return { grille: g, enteteDetail: ligneEnteteDetail, largeur: largeur,
+             centsCorrige: centsCorrige, centsOrigine: centsOrigine };
+  }
+
+  /** Le meme tableau en CSV : les couleurs n'existent pas, la colonne « Statut
+   *  correction » porte donc l'information a leur place. */
+  function exporterSusiCSV(resultat, susi) {
+    var r = grilleSusiCorrige(resultat, susi);
+    var lignes = r.grille.map(function (l) {
+      return l.map(function (c) {
+        if (!c) return '';
+        if (c.nombre !== undefined) return eur(c.nombre).replace('.', ',');
+        return c.texte;
+      });
+    });
+    return '﻿' + lignes.map(function (l) {
+      return l.map(function (v) {
+        return /[";\n]/.test(v) ? '"' + String(v).replace(/"/g, '""') + '"' : v;
+      }).join(';');
+    }).join('\r\n');
+  }
+
+  /** Le classeur complet du controle : cinq feuilles, tout le resultat. */
+  function exporterXLSX(resultat, susi) {
     var b = resultat.bilan, po = resultat.pont;
 
     /* --- 1. Constats --- */
@@ -1677,7 +2043,10 @@
      ['Écart des totaux (€)', b.ecartTotaux]
     ].forEach(function (r) { synthese.push([cel(r[0]), cel(r[1])]); });
 
+    var gs = grilleSusiCorrige(resultat, susi);
     return classeurXLSX([
+      { nom: 'SUSI corrigé', lignes: gs.grille,
+        options: { figer: gs.enteteDetail, entete: gs.enteteDetail } },
       { nom: 'Constats', lignes: constats },
       { nom: 'Écart des totaux', lignes: pont },
       { nom: 'Clients non saisis', lignes: nonSaisis },
@@ -1697,7 +2066,9 @@
     motsNom: motsNom, estBeneficiaire: estBeneficiaire, normaliserId: normaliserId,
     lireSUSI: lireSUSI, lireExtraction: lireExtraction,
     rapprocher: rapprocher, controler: controler,
-    exporterCSV: exporterCSV, exporterXLSX: exporterXLSX, resumerPages: resumerPages,
+    exporterCSV: exporterCSV, exporterXLSX: exporterXLSX,
+    exporterSusiCSV: exporterSusiCSV, grilleSusiCorrige: grilleSusiCorrige,
+    resumerPages: resumerPages,
     valeurRetenue: valeurRetenue,
     pontTotaux: pontTotaux,
     GRAVITES: GRAVITES, COLONNES_EXPORT: COLONNES_EXPORT

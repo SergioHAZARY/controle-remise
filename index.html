@@ -660,10 +660,12 @@ function rendreBilan(b) {
   rendrePont(etat.resultat.pont);
   rendreCouverture(b);
   texte($('aide-export'),
-    'Le téléchargement Excel contient quatre feuilles — Constats ('
-    + etat.resultat.constats.length + ' lignes), Écart des totaux, Clients non saisis, '
-    + 'Synthèse — avec les montants en nombres, l’en-tête figé et le filtre automatique. '
-    + 'Il emporte tout le résultat, quel que soit le filtre affiché ici.');
+    'Le téléchargement Excel rend d’abord le fichier au format SUSI, corrigé : '
+    + 'lignes vertes pour les montants rectifiés, rouges pour les clients à saisir, '
+    + 'et le total exact des montants corrigés. Suivent Constats ('
+    + etat.resultat.constats.length + ' lignes), Écart des totaux, Clients non saisis '
+    + 'et Synthèse. Le CSV reprend le même tableau au format SUSI. Les deux emportent '
+    + 'tout le résultat, quel que soit le filtre affiché ici.');
   $('bloc-bilan').hidden = false;
 }
 
@@ -1067,7 +1069,7 @@ function telecharger(donnees, type, nom) {
 $('btn-xlsx').onclick = function () {
   if (!etat.resultat) return;
   try {
-    telecharger(AFM.exporterXLSX(etat.resultat),
+    telecharger(AFM.exporterXLSX(etat.resultat, etat.susi),
       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       nomFichier('xlsx'));
   } catch (e) {
@@ -1078,7 +1080,10 @@ $('btn-xlsx').onclick = function () {
 
 $('btn-csv-export').onclick = function () {
   if (!etat.resultat) return;
-  telecharger(AFM.exporterCSV(etat.resultat.constats),
+  /* Le CSV rend le tableau au format SUSI corrige : c'est le fichier que l'agent
+     compare a l'original. Les couleurs n'existant pas en CSV, la colonne
+     « Statut correction » porte l'information a leur place. */
+  telecharger(AFM.exporterSusiCSV(etat.resultat, etat.susi),
     'text/csv;charset=utf-8', nomFichier('csv'));
 };
 </script>

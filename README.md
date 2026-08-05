@@ -161,8 +161,42 @@ affiché :
 
 | Format | Contenu |
 |---|---|
-| **Excel** `.xlsx` | quatre feuilles — *Constats*, *Écart des totaux*, *Clients non saisis*, *Synthèse*. Montants en **vrais nombres**, en-tête figé, filtre automatique. |
-| **CSV** | une ligne par constat, séparateur `;`, marque UTF-8 pour Excel français |
+| **Excel** `.xlsx` | cinq feuilles. La première, **`SUSI corrigé`**, reproduit l'export SUSI à l'identique. Suivent *Constats*, *Écart des totaux*, *Clients non saisis*, *Synthèse*. Montants en **vrais nombres**, en-tête figé, filtre automatique. |
+| **CSV** | le même tableau `SUSI corrigé`, séparateur `;`, marque UTF-8 pour Excel français |
+
+### La feuille `SUSI corrigé`
+
+Même mise en page que l'export d'origine : le bloc d'en-tête du lot, l'en-tête du
+détail à la même ligne, la ligne `Total`. L'agent retrouve le fichier qu'il
+connaît et peut le comparer colonne par colonne.
+
+| Couleur | Signification |
+|---|---|
+| 🟩 **vert** | montant **corrigé** — il était mal saisi dans SUSI |
+| 🟥 **rouge** | ligne **ajoutée** — client présent dans le PDF, absent de SUSI |
+| 🟧 orange | lignes de total |
+
+Les lignes ajoutées vont en **fin de tableau**, jamais insérées au milieu : elles
+n'existent pas dans l'original et ne doivent pas se faire passer pour des lignes
+d'origine.
+
+Quatre colonnes sont ajoutées **après** celles de SUSI — jamais au milieu, pour
+que les colonnes d'origine gardent leur place : `Statut correction`,
+`Montant SUSI d'origine`, `Écart (€)`, `Explication`.
+
+Trois lignes ferment le tableau :
+
+```
+Total                          2 530,31 €    ← somme EXACTE des montants corrigés
+Total SUSI d'origine           2 451,81 €
+Écart apporté par la correction   +78,50 €    ← 1 montant corrigé, 1 client à saisir
+```
+
+Le total est compté en **centimes entiers**, et un test vérifie qu'il égale
+exactement la somme des lignes de la feuille — pas à un centime près : à l'unité.
+
+En CSV les couleurs n'existent pas : la colonne `Statut correction` porte
+l'information à leur place (`CORRIGÉ`, `À SAISIR — absent de SUSI`).
 
 Le nom du fichier porte le lot et la date — `controle-P275075-2026-08-04.xlsx` —
 pour qu'un agent enchaînant les lots n'écrase pas son fichier précédent.
