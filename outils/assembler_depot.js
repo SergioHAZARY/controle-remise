@@ -44,7 +44,8 @@ const PLAN = [
   ['SORTIE.md', 'docs/SORTIE.md'],
   ['SITE.md', 'docs/SITE.md'],
   ['site/README-site.md', 'docs/SITE-TECHNIQUE.md'],
-  ['site/README-projet.md', 'README.md']
+  ['site/README-projet.md', 'README.md'],
+  ['site/README-qa.md', 'docs/RECETTE.md']
 ];
 
 /* Les generateurs de workflows n8n : tous les .py de _auto, sans les donnees. */

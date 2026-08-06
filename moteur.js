@@ -1263,6 +1263,11 @@
          de saisie identique. On ne corrige donc pas : on fait verifier.
          « Les chiffres font foi » reste vrai ; cela ne dispense pas de compter
          les temoins. */
+      /* Le pont a besoin de ce verdict : on le pose sur le lien plutot que de le
+         recalculer de son cote — deux copies d'une meme regle finissent toujours
+         par diverger. */
+      lien.chiffreDouteux = chiffreDouteux;
+
       if (chiffreDouteux) {
         var appuiLettres = p.montantLettres != null
           && Math.abs(cts(p.montantLettres) - cts(s.net)) < Math.abs(cts(p.montantLettres) - cts(reference));
@@ -1501,6 +1506,9 @@
     var postes = {
       malSaisi: { cle: 'malSaisi', libelle: 'Montants mal saisis',
         question: 'SUSI a enregistré autre chose que le chèque', entrees: [] },
+      douteux: { cle: 'douteux', libelle: 'Lectures de chèque douteuses',
+        question: 'la case du chèque contredit le bon de commande et SUSI, qui s’accordent'
+          + ' — c’est la lecture qui est en cause, pas la saisie', entrees: [] },
       illisible: { cle: 'illisible', libelle: 'Chèques dont le montant n’a pas été lu',
         question: 'SUSI porte un montant, le PDF n’en a pas livré', entrees: [] },
       oublie: { cle: 'oublie', libelle: 'Clients non saisis dans SUSI',
@@ -1524,7 +1532,10 @@
       }
       var d = ((cts(s.net) || 0) - cts(v)) / 100;
       if (cts(d) !== 0) {
-        postes.malSaisi.entrees.push({
+        /* Quand la lecture du cheque est douteuse, l'ecart existe bien mais il
+           n'incombe pas a la saisie : on ne le range pas sous « mal saisis ». */
+        var poste = lien.chiffreDouteux ? postes.douteux : postes.malSaisi;
+        poste.entrees.push({
           client: nomClient(p, s.nom).nom, nomSusi: s.nom, montant: d,
           nomSource: nomClient(p, s.nom).source,
           pageCheque: p.pageCheque, pageBDC: p.pageBDC,
@@ -1576,7 +1587,7 @@
       });
     });
 
-    var ordre = ['malSaisi', 'illisible', 'oublie', 'sansBDC'];
+    var ordre = ['malSaisi', 'douteux', 'illisible', 'oublie', 'sansBDC'];
     var retenus = ordre.map(function (k) { return postes[k]; })
       .filter(function (po) { return po.entrees.length > 0; });
     retenus.forEach(function (po) {
