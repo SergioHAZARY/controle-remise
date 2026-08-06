@@ -1084,6 +1084,111 @@ const susiC = [AFM.lireSUSI(
   }
 });
 
+/* ---------- 18. Les defauts releves en recette ----------
+   BLOQUANT — la feuille « SUSI corrige » sortait un cheque declare douteux a
+   300,00 EUR en vert « CORRIGE », alors que l'ecran et l'onglet Verification
+   disaient de ne rien corriger. Elle RECALCULAIT le verdict au lieu de lire celui
+   de controler() : troisieme copie d'une meme regle, apres celle du pont.
+
+   MAJEUR — la zone « Extraction du PDF » acceptait tout : fichier vide, .txt,
+   image. Un faux succes silencieux est pire qu'un echec. */
+console.log('\n== Les défauts relevés en recette ==');
+
+const susiQA = [AFM.lireSUSI([{ nom: 'csv', grille: AFM.grilleCSV([
+  ';;;;;;;;;;;;;;;;;;;',
+  ';Pays;;Lot ;;Opératrice;Nb paiement;Nb annulation;Montant lot;;Devise;Mode paiement;;;;;;;;',
+  ';France-fr;;PTEST01;;AA_QA_01;4;0;180,53;;EUR;Chèque;;;;;;;;',
+  ';;;;;;;;;;;;;;;;;;;',
+  ';Pays;;Date;;Lot;Opératrice;N° Client (CRM ID);;Nom client;;;Montant paiement;;;'
+    + 'Montant annulation;Montant Net;Devise;Mode règlement;ID',
+  ';France-Français;;10/07/2026;;PTEST01;AA_QA_01;10000001;;DURAND PAUL;;;45,90;;;0,00;45,90;EUR;Chèque;900001',
+  ';France-Français;;10/07/2026;;PTEST01;AA_QA_01;10000002;;MARTIN SOPHIE;;;62,40;;;0,00;62,40;EUR;Chèque;900002',
+  ';France-Français;;10/07/2026;;PTEST01;AA_QA_01;10000003;;PETIT LUC;;;30,00;;;0,00;30,00;EUR;Chèque;900003',
+  ';France-Français;;10/07/2026;;PTEST01;AA_QA_01;10000004;;ROUX CLAIRE;;;42,23;;;0,00;42,23;EUR;Chèque;900004'
+].join('\r\n')) }], 'susi-qa.csv')];
+
+const csvQA = [ENTX,
+  '1;;M OU MME PAUL DURAND;;cheque;CREDIT TEST;000101;;Quarante cinq euros et 90 centimes;45,90 €;45.90;true;;;',
+  '2;0010000001;Monsieur Paul DURAND;45.90;BON DE COMMANDE;;;;;;;;[{"a":1}];CMD001;',
+  '3;;Atlas For Men;;cheque;CREDIT TEST;000102;;Soixante douze euros et 40 centimes;72,40 €;72.40;true;;;',
+  '4;0010000002;Madame Sophie MARTIN;72.40;BON DE COMMANDE;;;;;;;;[{"a":1}];CMD002;',
+  '5;;M OU MME LUC PETIT;;cheque;CREDIT TEST;000103;;Trente euros;300,00 €;300.00;false;;;',
+  '6;0010000003;Monsieur Luc PETIT;30.00;BON DE COMMANDE;;;;;;;;[{"a":1}];CMD003;',
+  '7;;MME CLAIRE ROUX;;cheque;CREDIT TEST;000104;;Cinquante deux euros et 23 centimes;42,23 €;42.23;false;;;',
+  '8;0010000004;Madame Claire ROUX;42.23;BON DE COMMANDE;;;;;;;;[{"a":1}];CMD004;',
+  '9;;M OU MME HENRI NOEL;;cheque;CREDIT TEST;000105;;Dix neuf euros et 50 centimes;19,50 €;19.50;true;;;',
+  '10;0010000005;Monsieur Henri NOEL;19.50;BON DE COMMANDE;;;;;;;;[{"a":1}];CMD005;',
+  '11;;;;;;;;;;;;;;"API error: RATELIMIT_EXCEEDED"'
+].join('\r\n');
+
+const resQA = AFM.controler(AFM.lireExtraction(AFM.lireCSV(csvQA)), susiQA);
+const gQA = AFM.grilleSusiCorrige(resQA, susiQA);
+const eQA = gQA.grille[gQA.enteteDetail - 1];
+const cQA = n => eQA.findIndex(x => x && x.texte === n);
+const iNomQA = susiQA[0].index.nom, iMtQA = susiQA[0].index.paiement;
+const iStQA = cQA('Statut correction');
+const vQA = (l, c) => !l[c] ? '' : (l[c].nombre !== undefined ? l[c].nombre : l[c].texte);
+const ligneQA = n => gQA.grille.filter(l => l[iNomQA]
+  && new RegExp(n, 'i').test(String(l[iNomQA].texte || '')))[0];
+
+/* Le cas qui a motive tout ceci. */
+const lPetit = ligneQA('PETIT');
+verifie('SUSI corrigé : PETIT reste à 30,00 €, il n’est PAS corrigé à 300',
+        lPetit && AFM.memeMontant(vQA(lPetit, iMtQA), 30.00),
+        lPetit ? String(vQA(lPetit, iMtQA)) : 'ligne absente');
+verifie('SUSI corrigé : son statut dit « À VÉRIFIER », jamais « CORRIGÉ »',
+        lPetit && /À VÉRIFIER/.test(String(vQA(lPetit, iStQA)))
+          && !/^CORRIGÉ/.test(String(vQA(lPetit, iStQA))),
+        lPetit ? String(vQA(lPetit, iStQA)) : '');
+verifie('SUSI corrigé : sa ligne n’est pas verte (styles bleus 13/14)',
+        lPetit && lPetit.filter(Boolean).every(c => c.style !== 7 && c.style !== 8),
+        lPetit ? [...new Set(lPetit.filter(Boolean).map(c => c.style))].join(',') : '');
+
+/* Ce qui doit continuer d'etre corrige l'est. */
+const lMartin = ligneQA('MARTIN');
+verifie('SUSI corrigé : MARTIN est bien corrigé à 72,40 €, en vert',
+        lMartin && AFM.memeMontant(vQA(lMartin, iMtQA), 72.40)
+          && vQA(lMartin, iStQA) === 'CORRIGÉ'
+          && lMartin.filter(Boolean).some(c => c.style === 7 || c.style === 8),
+        lMartin ? vQA(lMartin, iMtQA) + ' / ' + vQA(lMartin, iStQA) : '');
+
+/* Et les totaux suivent. */
+verifie('le total corrigé vaut 210,03 € et non 480,03 €',
+        gQA.centsCorrige === 21003, AFM.eur(gQA.centsCorrige / 100));
+verifie('l’écart apporté par la correction vaut +29,50 €',
+        gQA.centsCorrige - gQA.centsOrigine === 2950,
+        AFM.eur((gQA.centsCorrige - gQA.centsOrigine) / 100));
+
+/* La feuille et l'ecran doivent dire la meme chose. */
+const constatPetit = resQA.constats.filter(c => /PETIT/i.test(c.client)
+  && c.pageCheque != null)[0];
+verifie('l’écran et le classeur s’accordent sur PETIT',
+        constatPetit && constatPetit.correction == null
+          && AFM.memeMontant(vQA(lPetit, iMtQA), 30.00),
+        constatPetit ? 'écran ' + constatPetit.correction : '');
+
+/* Le CSV porte la marque UTF-8, sinon Excel affiche du charabia. */
+verifie('le CSV commence par la marque UTF-8 (BOM)',
+        AFM.exporterSusiCSV(resQA, susiQA).charCodeAt(0) === 0xFEFF,
+        'U+' + AFM.exporterSusiCSV(resQA, susiQA).charCodeAt(0).toString(16).toUpperCase());
+
+/* MAJEUR — la zone Extraction refuse ce qui n'est pas un export. */
+console.log('\n== La zone Extraction refuse les intrus ==');
+[['un fichier vide', ''],
+ ['du texte quelconque', 'bonjour ceci est un fichier texte'],
+ ['des octets binaires', String.fromCharCode(0x89) + 'PNG' + String.fromCharCode(13, 10, 26, 10)],
+ ['un CSV sans rapport', 'nom;prenom;ville\nDupont;Jean;Paris'],
+ ['un export SUSI déposé au mauvais endroit', ';Pays;;Lot ;;Opératrice;Nb paiement']
+].forEach(([quoi, contenu]) => {
+  let refuse = false, message = '';
+  try { AFM.lireExtraction(AFM.lireCSV(contenu)); }
+  catch (e) { refuse = true; message = e.message; }
+  verifie('refusé : ' + quoi, refuse && /export de l’extracteur PDF/.test(message),
+          refuse ? message.slice(0, 50) : 'ACCEPTÉ — faux succès');
+});
+verifie('mais un vrai export passe toujours',
+        AFM.lireExtraction(AFM.lireCSV(csvQA)).paires.length === 5);
+
 /* ---------- Bilan ---------- */
 console.log('\n== Bilan produit par le moteur ==');
 const b = res.bilan;

@@ -796,7 +796,8 @@
       }
     }
     if (ligneEntete < 0) {
-      throw new Error('Aucune ligne de detail client trouvee. Un export SUSI doit contenir les colonnes « Nom client » et « Montant paiement ».');
+      throw new Error('Aucune ligne de détail client trouvée. Un export SUSI doit'
+        + ' contenir les colonnes « Nom client » et « Montant paiement ».');
     }
 
     /* En-tete du lot, plus haut dans la feuille. On releve la carte de ses
@@ -884,7 +885,27 @@
     return '';
   }
 
+  /* Les colonnes que produit l'extracteur. On n'en exige pas la liste complete —
+     elle evolue — mais assez pour distinguer un export d'un fichier quelconque. */
+  var COLONNES_EXTRACTION = ['page_number', 'page', 'num_client', 'nom_client',
+    'total_price', 'somme_en_toutes_lettres', 'montant_chiffres', 'montant_verifie',
+    'check_number', 'amount', 'order_number', 'products', 'bank_name', 'type', 'error'];
+
   function lireExtraction(csv) {
+    /* Un fichier vide, un .txt quelconque ou une image recevaient une coche verte
+       et « N pages ». Un faux succes silencieux est pire qu'un echec : l'agent croit
+       avoir depose le bon fichier. */
+    var vues = (csv.entetes || []).map(function (h) { return sansAccent(h).trim(); });
+    var reconnues = COLONNES_EXTRACTION.filter(function (c) { return vues.indexOf(c) >= 0; });
+    if (reconnues.length < 3) {
+      throw new Error('Ce fichier ne ressemble pas à un export de l’extracteur PDF. '
+        + 'Il lui faut une ligne d’en-tête portant au moins « page_number », '
+        + '« nom_client » et « somme_en_toutes_lettres » ou « montant_chiffres ». '
+        + (vues.length && vues.join('')
+           ? 'Colonnes lues : ' + vues.slice(0, 6).join(' · ')
+           : 'Aucune colonne n’a été lue — le fichier est vide ou n’est pas un CSV.'));
+    }
+
     var pages = [];
     csv.lignes.forEach(function (l, i) {
       var noPage = montant(champ(l, ['page_number', 'page'])) || (i + 1);
@@ -1032,6 +1053,11 @@
       pr.numClient = (pr.bdc && pr.bdc.numClient) || '';
     });
 
+    if (!paires.length && !erreurs.length) {
+      throw new Error('Aucune page exploitable dans ce fichier : ni chèque, ni bon de'
+        + ' commande reconnu sur ' + pages.length + ' ligne(s). Vérifiez qu’il s’agit'
+        + ' bien de l’export produit par l’extracteur PDF.');
+    }
     return { pages: pages, paires: paires, erreurs: erreurs };
   }
 
@@ -1337,6 +1363,20 @@
           solution: ''
         });
       }
+
+      /* LA DECISION, POSEE UNE FOIS. La feuille « SUSI corrige » et le pont la
+         lisent au lieu de la refaire : c'est le seul moyen qu'ils ne se
+         contredisent pas. */
+      var rang = {};
+      GRAVITES.forEach(function (g, i) { rang[g] = i; });
+      var pire = anomalies.slice().sort(function (a, b) {
+        return rang[a.gravite] - rang[b.gravite];
+      })[0];
+      lien.correction = correction;
+      lien.gravite = pire ? pire.gravite : 'CONFORME';
+      lien.type = pire ? pire.type : 'Conforme';
+      lien.texte = pire ? pire.texte : '';
+      lien.solution = pire ? pire.solution : '';
 
       anomalies.forEach(function (a) {
         constats.push(Object.assign({
@@ -2108,10 +2148,13 @@
       f.lignes.slice().sort(function (a, b) { return a.ligneFeuille - b.ligneFeuille; })
         .forEach(function (li) {
           var lien = lienDe.get(li);
-          var ref = lien ? valeurRetenue(lien.paire) : null;
-          var corrige = ref != null && cts(ref) !== cts(li.net);
-          var finalMt = corrige ? ref : li.net;
-          var couleur = corrige ? 'vert' : '';
+          /* On LIT le verdict de controler(). Le recalculer ici a produit une
+             fausse correction de +270 EUR sur un cheque declare douteux. */
+          var corrige = !!(lien && lien.correction != null);
+          var aVerifier = !!(lien && !corrige && lien.gravite
+            && lien.gravite !== 'CONFORME');
+          var finalMt = corrige ? lien.correction : li.net;
+          var couleur = corrige ? 'vert' : (aVerifier ? 'bleu' : '');
 
           var l = vide();
           pose(l, ix.pays, li.pays, couleur);
@@ -2143,12 +2186,13 @@
           if (corrige) {
             pose(l, C.statut, 'CORRIGÉ', couleur);
             pose(l, C.avant, cts(li.net) / 100, couleur);
-            pose(l, C.ecart, (cts(ref) - cts(li.net)) / 100, couleur);
-            pose(l, C.expl, 'Le montant en chiffres vaut ' + eur(ref)
-              + ' € ; SUSI avait enregistré ' + eur(li.net) + ' €.'
-              + (lien.paire.concordance === false
-                 ? ' L’extracteur signale que les lettres ne recoupent pas la case'
-                   + ' en chiffres : à confirmer sur la page du chèque.' : ''), couleur);
+            pose(l, C.ecart, (cts(lien.correction) - cts(li.net)) / 100, couleur);
+            pose(l, C.expl, lien.texte + (lien.solution ? ' ' + lien.solution : ''), couleur);
+          } else if (aVerifier) {
+            /* Rien n'est corrige, mais il y a quelque chose a regarder : le
+               classeur doit le dire, sinon l'agent croit la ligne sans histoire. */
+            pose(l, C.statut, 'À VÉRIFIER — ' + lien.type, couleur);
+            pose(l, C.expl, lien.texte + (lien.solution ? ' ' + lien.solution : ''), couleur);
           } else if (!lien) {
             pose(l, C.statut, 'SANS BON DE COMMANDE', couleur);
             pose(l, C.expl, 'Aucun bon de commande ne correspond dans le PDF extrait.', couleur);

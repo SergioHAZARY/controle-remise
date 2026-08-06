@@ -587,9 +587,13 @@ function prendreCSV(fichier) {
     $('fente-csv').classList.add('pleine');
     listeDepots($('liste-csv'), [
       { ok: true, libelle: fichier.name },
-      { ok: true, libelle: ex.pages.length + ' pages · ' + ex.paires.length + ' paires reconstituées' },
+      { ok: true, libelle: ex.pages.length + ' page' + (ex.pages.length > 1 ? 's' : '')
+          + ' · ' + ex.paires.length + ' paire' + (ex.paires.length > 1 ? 's' : '')
+          + ' reconstituée' + (ex.paires.length > 1 ? 's' : '') },
       { ok: !ex.erreurs.length, libelle: ex.erreurs.length
-          ? ex.erreurs.length + ' pages non extraites (' + AFM.resumerPages(ex.erreurs.map(function (p) { return p.page; })) + ')'
+          ? ex.erreurs.length + ' page' + (ex.erreurs.length > 1 ? 's' : '')
+            + ' non extraite' + (ex.erreurs.length > 1 ? 's' : '') + ' ('
+            + AFM.resumerPages(ex.erreurs.map(function (p) { return p.page; })) + ')'
           : 'toutes les pages extraites' }
     ]);
     majBouton();
@@ -609,7 +613,7 @@ function prendreSUSI(fichiers) {
         var s = AFM.lireSUSI(fs, f.name);
         etat.susi.push(s);
         entrees.push({ ok: true, libelle: f.name + ' — lot ' + (s.enteteLot.lot || '?')
-          + ' · ' + s.lignes.length + ' paiements' });
+          + ' · ' + s.lignes.length + ' paiement' + (s.lignes.length > 1 ? 's' : '') });
       }).catch(function (e) {
         entrees.push({ ok: false, libelle: f.name + ' — ' + e.message });
       });
@@ -1039,8 +1043,14 @@ function filtrer() {
   return etat.resultat.constats.filter(function (c) {
     if (etat.filtre !== 'TOUT' && c.gravite !== etat.filtre) return false;
     if (!q) return true;
+    /* Les montants s'affichent à la française — « 72,40 » — donc on doit pouvoir
+       les chercher ainsi. On indexe les deux écritures. */
+    var sommes = [c.susiNet, c.correction, c.montantCheque, c.montantCase, c.totalBDC]
+      .filter(function (v) { return v != null; })
+      .map(function (v) { return AFM.eur(v) + ' ' + AFM.eur(v).replace('.', ','); })
+      .join(' ');
     return AFM.sansAccent([c.client, c.type, c.lot, c.texte, c.solution, c.noCommande,
-      c.numClient, c.pages, AFM.eur(c.susiNet), AFM.eur(c.correction)].join(' ')).indexOf(q) >= 0;
+      c.numClient, c.pages, sommes].join(' ')).indexOf(q) >= 0;
   });
 }
 
