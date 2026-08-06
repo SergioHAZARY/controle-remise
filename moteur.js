@@ -86,6 +86,31 @@
     return { entetes: entetes, lignes: out };
   }
 
+  /** La grille BRUTE d'un CSV : les lignes telles quelles, sans traiter la
+   *  premiere comme un en-tete. Un export SUSI commence par des lignes vides et le
+   *  bloc du lot ; son vrai en-tete est plus bas, et lireSUSI sait le trouver. */
+  function grilleCSV(texte) {
+    var delim = devinerDelimiteur(texte);
+    var lignes = [], champ = '', ligne = [], dansGuillemets = false;
+    for (var i = 0; i < texte.length; i++) {
+      var c = texte[i];
+      if (dansGuillemets) {
+        if (c === '"') {
+          if (texte[i + 1] === '"') { champ += '"'; i++; }
+          else dansGuillemets = false;
+        } else champ += c;
+      } else if (c === '"') {
+        dansGuillemets = true;
+      } else if (c === delim) {
+        ligne.push(champ.trim()); champ = '';
+      } else if (c === '\n') {
+        ligne.push(champ.trim()); lignes.push(ligne); ligne = []; champ = '';
+      } else if (c !== '\r') champ += c;
+    }
+    if (champ !== '' || ligne.length) { ligne.push(champ.trim()); lignes.push(ligne); }
+    return lignes;
+  }
+
   function devinerDelimiteur(texte) {
     var tete = texte.slice(0, 5000), meilleur = ';', score = -1;
     [';', ',', '\t', '|'].forEach(function (d) {
@@ -2498,7 +2523,7 @@
 
   racine.AFM = {
     decoder: decoder, sansAccent: sansAccent,
-    lireCSV: lireCSV, lireXLS: lireXLS, lireXLSX: lireXLSX,
+    lireCSV: lireCSV, grilleCSV: grilleCSV, lireXLS: lireXLS, lireXLSX: lireXLSX,
     montant: montant, eur: eur, memeMontant: memeMontant, cts: cts,
     booleen: booleen,
     montantEnLettres: montantEnLettres,

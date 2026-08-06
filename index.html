@@ -544,11 +544,10 @@ function feuilles(fichier) {
     if (/\.xlsx$/.test(nom)) return AFM.lireXLSX(o);
     if (/\.xls$/.test(nom)) return AFM.lireXLS(o);
     if (/\.csv$|\.txt$/.test(nom)) {
-      var c = AFM.lireCSV(AFM.decoder(o));
-      var grille = [c.entetes].concat(c.lignes.map(function (l) {
-        return c.entetes.map(function (h) { return l[h]; });
-      }));
-      return [{ nom: fichier.name, grille: grille }];
+      /* Grille BRUTE : un export SUSI commence par des lignes vides et le bloc du
+         lot, son en-tete est plus bas. Traiter la premiere ligne comme un en-tete
+         perdait toutes les colonnes. lireSUSI trouve le sien tout seul. */
+      return [{ nom: fichier.name, grille: AFM.grilleCSV(AFM.decoder(o)) }];
     }
     throw new Error('Format non reconnu : ' + fichier.name);
   });
