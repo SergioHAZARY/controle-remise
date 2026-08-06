@@ -337,7 +337,7 @@ les colonnes d'origine gardent leur place :
 | `Nom complet (bon de commande)` | `Monsieur Francois VITRY`, là où SUSI tronque |
 | **`Chèque — case en chiffres`** | **`montant_chiffres` : la case à droite du chèque** |
 | **`Chèque — somme en toutes lettres`** | **le texte entier : `Soixante quatre euros et 87 cts`** |
-| `Lettres = chiffres ?` | `oui` · `NON — à vérifier` |
+| `Lettres = chiffres ?` | ce que **notre lecture** a trouvé, jamais un verdict — le verdict est dans `Statut correction`. `oui` · `centimes non lus dans les lettres` · `somme en lettres mal lue (« … »)` · `euros identiques, centimes différents` · `non recoupé par l'extracteur — notre lecture donne le même montant` · `NON — les lettres disent … €` |
 | `Montant SUSI d'origine` | ce que SUSI portait avant correction |
 | `Écart (€)` | de combien |
 | `Explication` | en une phrase |

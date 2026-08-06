@@ -1393,6 +1393,11 @@
           numClient: p.numClient || s.idClient,
           montantCheque: p.montantCheque, montantLettres: p.montantLettres,
           montantCase: p.montantCase, concordance: p.concordance,
+          /* La formulation de la concordance a besoin de savoir POURQUOI notre
+             lecture a echoue — centimes non lus, mots inconnus, illisible. Sans
+             cet objet, le constat et la feuille SUSI ne peuvent pas dire la meme
+             chose, et l'un des deux finit par contredire l'autre. */
+          lettres: p.lettres,
           sommeLettres: p.cheque ? p.cheque.sommeLettres : '',
           lettresDivergentes: lettresDivergentes,
           lettresCentimesLus: !!(p.lettres && p.lettres.centimesLus),
@@ -2449,11 +2454,36 @@
   function concordanceEnMots(c) {
     if (c.concordance === true) return 'oui';
     if (c.concordance !== false) return '';
-    var lettresCollent = c.montantLettres != null && c.montantCheque != null
-      && memeMontant(c.montantLettres, c.montantCheque);
-    return lettresCollent
-      ? 'non recoupé par l’extracteur — notre lecture donne le même montant'
-      : 'NON — à vérifier';
+
+    var ref = c.montantCheque != null ? c.montantCheque : c.reference;
+    var lu = c.lettres || {};
+
+    /* Notre lecture floue rattrape une graphie que l'extracteur a rendue :
+       il n'y a alors rien a verifier. */
+    if (c.montantLettres != null && ref != null && memeMontant(c.montantLettres, ref)) {
+      return 'non recoupé par l’extracteur — notre lecture donne le même montant';
+    }
+    /* Les trois cas ou NOTRE lecture est en cause, pas le montant. Ecrire
+       « a verifier » reviendrait a presenter notre lacune comme un desaccord du
+       client — et a contredire un statut qui, lui, dit « conforme ». */
+    if (!lu.ok) {
+      return 'somme en lettres illisible — non retenue, les chiffres font foi';
+    }
+    if (lu.inconnus && lu.inconnus.length) {
+      return 'somme en lettres mal lue (« ' + lu.inconnus.slice(0, 3).join(' ')
+        + ' ») — non retenue, les chiffres font foi';
+    }
+    if (!lu.centimesLus) {
+      return 'centimes non lus dans les lettres — les chiffres font foi';
+    }
+    /* Ici la lecture est nette. La partie EUROS s'ecrit en mots entiers : un mot
+       different est un montant different. Les CENTIMES sont abreges et fragiles ;
+       le dire evite d'alarmer sur une ligne que le controle a jugee conforme. */
+    if (ref != null && Math.trunc(cts(lu.valeur) / 100) === Math.trunc(cts(ref) / 100)) {
+      return 'euros identiques, centimes différents dans les lettres ('
+        + eur(lu.valeur) + ' €)';
+    }
+    return 'NON — les lettres disent ' + eur(lu.valeur) + ' €';
   }
 
   function feuilleVerification(resultat) {
@@ -2788,6 +2818,7 @@
     feuilleVerification: feuilleVerification, COLONNES_VERIF: COLONNES_VERIF,
     feuilleCorrection: feuilleCorrection, COLONNES_CORRECTION: COLONNES_CORRECTION,
     explicationCorrection: explicationCorrection,
+    concordanceEnMots: concordanceEnMots,
     exporterSusiCSV: exporterSusiCSV, grilleSusiCorrige: grilleSusiCorrige,
     resumerPages: resumerPages,
     valeurRetenue: valeurRetenue,

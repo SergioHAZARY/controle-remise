@@ -273,6 +273,51 @@ verifie('le CSV compte une ligne par constat',
         csvTout.split(String.fromCharCode(13) + String.fromCharCode(10)).length + ' lignes');
 verifie('le CSV porte la marque UTF-8 pour Excel', csvTout.charCodeAt(0) === 0xFEFF);
 
+/* ---------- 8 bis. « Lettres = chiffres ? » ne rend pas de verdict ----------
+   Un echantillon de sortie reel portait cinq lignes au statut VIDE — donc
+   conformes — qui affichaient « NON — a verifier » dans cette colonne. Une ligne
+   se contredisait elle-meme. La cause : la colonne rendait un verdict alors que
+   le verdict appartient a la colonne « Statut correction ». Elle enonce
+   desormais ce que NOTRE lecture a trouve, et pourquoi elle n'a pas abouti.
+
+   Les dix graphies ci-dessous sont celles de l'echantillon, telles quelles. */
+console.log('\n== La concordance des lettres n\'est pas un verdict ==');
+
+[['Sortante Euros, 87 cts', 63.87, /^NON — les lettres disent 60\.87/],
+ ['Soixante Sept Euros', 67.86, /^centimes non lus/],
+ ['Vingt huit euros 98 cts', 28.88, /^euros identiques, centimes différents/],
+ ['SOIXANTE SIX Eunos', 66.87, /^centimes non lus/],
+ ['Trente Sept euros Poctus', 37.78, /^somme en lettres mal lue/],
+ ['Soixante et onze euro et quatre vingt', 71.86, /^euros identiques, centimes différents/],
+ ['duapante trois euros et 87 cintimes', 43.87, /^non recoupé par l’extracteur/],
+ ['Trente neuf euros et 89 Cts', 29.89, /^NON — les lettres disent 39\.89/],
+ ['cinquante cinq EROS', 55.97, /^centimes non lus/],
+ ['Cent quarante neuf eune et quatre rapt din oh', 149.82, /^somme en lettres mal lue/]
+].forEach(([texte, ref, attendu]) => {
+  const lu = AFM.montantEnLettres(texte);
+  const mots = AFM.concordanceEnMots({
+    concordance: false, montantCheque: ref,
+    montantLettres: lu.ok ? lu.valeur : null, lettres: lu
+  });
+  verifie('« ' + texte.slice(0, 34) + ' » (' + ref + ')', attendu.test(mots), mots);
+});
+
+/* L'invariant, plus fort que les dix cas : quand notre lecture n'aboutit pas,
+   la mention ne peut pas reclamer une verification — c'est notre lacune, pas un
+   desaccord du client. Seule une lecture NETTE qui dit autre chose le peut. */
+['', 'euros', 'Soixante Sept Euros', 'SOIXANTE SIX Eunos', 'Trente Sept euros Poctus',
+ 'zzz qqq', 'quarante huit E. quatres', 'cinquante cinq EROS'
+].forEach(texte => {
+  const lu = AFM.montantEnLettres(texte);
+  const mots = AFM.concordanceEnMots({
+    concordance: false, montantCheque: 48.88,
+    montantLettres: lu.ok ? lu.valeur : null, lettres: lu
+  });
+  const net = lu.ok && lu.centimesLus && !(lu.inconnus || []).length;
+  verifie('lecture non aboutie, aucun verdict : « ' + (texte || '(vide)').slice(0, 28) + ' »',
+          net || !/à vérifier|NON —/.test(mots), mots);
+});
+
 /* ---------- 9. La feuille au format SUSI ----------
    Le livrable que l'agent compare a l'original : meme mise en page, montants
    corriges, lignes vertes pour les rectifications, rouges pour les clients a
@@ -390,6 +435,57 @@ verifie('l en-tete du lot porte aussi le total corrige',
 verifie('l ecart apporte par la correction est affiche : +78,50 EUR',
         gs.grille.some(l => /Écart apporté/.test(texteDe(l, ixS.nom))
           && AFM.cts(l[ixS.paiement].nombre) === 7850));
+
+/* --- Une ligne conforme ne se contredit pas -----------------------------
+   Bout en bout, dans la feuille livree : trois chèques dont l'extracteur
+   signale que les lettres ne recoupent pas les chiffres, mais dont le bon de
+   commande ET SUSI confirment le montant. Le controle les declare conformes —
+   la colonne « Lettres = chiffres ? » ne doit donc reclamer aucune verification.
+   C'est le defaut releve sur un echantillon reel : statut vide, « NON — a
+   verifier » a cote. */
+const ENTC = 'page_number;num_client;nom_client;total_price;type;bank_name;'
+  + 'check_number;amount;somme_en_toutes_lettres;montant_concordance;products;order_number;error';
+const csvConc = [ENTC,
+  /* centimes non lus */
+  '1;;MME DAISY COMPAIN;;cheque;BQ;001;44.88;Quarante quatre Euros;false;;;',
+  '2;0011098781;Madame Daisy COMPAIN;44.88;BON DE COMMANDE;;;;;;[{}];A1;',
+  /* un mot que personne ne peut lire */
+  '3;;MME ARLETTE NOWAK;;cheque;BQ;002;48.87;Quarante huit euros Poctus;false;;;',
+  '4;0012111985;Madame Arlette NOWAK;48.87;BON DE COMMANDE;;;;;;[{}];A2;',
+  /* euros identiques, centimes divergents — confirme par le bon et par SUSI */
+  '5;;M GAETAN PYRAM;;cheque;BQ;003;67.87;Soixante sept euros et 97 cts;false;;;',
+  '6;0015991683;Monsieur Gaetan PYRAM;67.87;BON DE COMMANDE;;;;;;[{}];A3;'
+].join('\r\n');
+
+const resConc = AFM.controler(AFM.lireExtraction(AFM.lireCSV(csvConc)), modeleSusi);
+const gConc = AFM.grilleSusiCorrige(resConc, modeleSusi);
+const enConc = gConc.grille[gConc.enteteDetail - 1] || [];
+const iStatSusi = enConc.findIndex(c => c && c.texte === 'Statut correction');
+const iConcSusi = enConc.findIndex(c => c && c.texte === 'Lettres = chiffres ?');
+const lignesConc = gConc.grille.slice(gConc.enteteDetail)
+  .filter(l => l && l[iConcSusi] && l[iConcSusi].texte);
+
+verifie('les trois chèques portent une mention de concordance',
+        lignesConc.length === 3, lignesConc.length + ' ligne(s)');
+verifie('les trois sont declares conformes (statut vide)',
+        lignesConc.every(l => !texteDe(l, iStatSusi)),
+        lignesConc.map(l => texteDe(l, iStatSusi) || '(vide)').join(' | '));
+verifie('aucune ligne conforme ne reclame une verification',
+        lignesConc.every(l => !/à vérifier|NON —/i.test(texteDe(l, iConcSusi))),
+        lignesConc.map(l => texteDe(l, iConcSusi).slice(0, 40)).join(' | '));
+verifie('chaque mention dit ce que notre lecture a trouve',
+        /centimes non lus/.test(texteDe(lignesConc[0] || [], iConcSusi))
+          && /mal lue/.test(texteDe(lignesConc[1] || [], iConcSusi))
+          && /centimes différents/.test(texteDe(lignesConc[2] || [], iConcSusi)),
+        lignesConc.map(l => texteDe(l, iConcSusi).slice(0, 34)).join(' | '));
+
+/* Le meme resultat exporte : la feuille Verification n'ecrit pas autre chose
+   que la feuille SUSI. C'est la troisieme copie possible de cette formulation. */
+const vConc = AFM.feuilleVerification(resConc);
+const iVC = (vConc[0] || []).findIndex(c => c && c.texte === 'Lettres = chiffres ?');
+verifie('la feuille Vérification emploie la meme formulation',
+        vConc.slice(1).every(l => !/à vérifier|NON —/i.test((l[iVC] || {}).texte || '')),
+        vConc.slice(1).map(l => String((l[iVC] || {}).texte || '').slice(0, 30)).join(' | '));
 
 /* Le CSV rend le meme tableau. */
 const csvS = AFM.exporterSusiCSV(resSusi, modeleSusi);
