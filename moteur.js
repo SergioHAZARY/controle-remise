@@ -2481,7 +2481,204 @@
     return lignes;
   }
 
-  /** Le classeur complet du controle : six feuilles, tout le resultat. */
+  /* ================================================================
+     11 quinquies. L'onglet « Correction » — ce que la plateforme a corrige
+     ----------------------------------------------------------------
+     La feuille « Verification » liste ce qu'il RESTE a faire ; celle-ci liste ce
+     qui a DEJA ete tranche, et rend compte du raisonnement. Un agent qui reporte
+     une correction dans SUSI engage de l'argent reel : il doit pouvoir lire
+     pourquoi on la lui propose, sur quelles sources, et ce que la regle a ecarte.
+
+     Elle ne redecide rien : elle retient les constats dont `controler()` a fixe
+     la gravite a CORRECTION, et se contente d'en raconter les champs. C'est la
+     meme discipline que pour « SUSI corrige » et le pont — une regle recopiee a
+     un second endroit finit toujours par diverger.
+     ================================================================ */
+
+  /** D'ou vient le montant retenu. Purement descriptif : on relit les champs du
+   *  constat, on ne rejoue aucun arbitrage. */
+  function origineMontant(c) {
+    var r = c.correction;
+    if (r == null) return '';
+    var page = c.pageCheque != null ? ', page ' + c.pageCheque + ' du PDF' : '';
+    if (c.montantCase != null && memeMontant(c.montantCase, r)) {
+      return 'la case en chiffres du chèque' + page;
+    }
+    if (c.montantCheque != null && memeMontant(c.montantCheque, r)) {
+      return 'le montant en chiffres du chèque' + page;
+    }
+    if (c.totalBDC != null && memeMontant(c.totalBDC, r)) {
+      return 'le total du bon de commande'
+        + (c.pageBDC != null ? ', page ' + c.pageBDC + ' du PDF' : '')
+        + ' — le chèque ne livrait aucun montant en chiffres exploitable';
+    }
+    return 'le montant en chiffres retenu par le contrôle';
+  }
+
+  /** Les sources qui recoupent — ou non — le montant retenu. */
+  function appuisCorrection(c) {
+    var r = c.correction, a = [];
+    /* Une correction peut etre proposee sans qu'aucune autre source ne confirme
+       le montant retenu — les chiffres du cheque font foi meme seuls. L'agent doit
+       le lire noir sur blanc plutot qu'avoir a le deduire de l'absence de mention :
+       c'est la correction sur laquelle il ira regarder la page avant de valider. */
+    var recoupe = (c.totalBDC != null && memeMontant(c.totalBDC, r))
+      || (c.montantLettres != null && memeMontant(c.montantLettres, r));
+    if (!recoupe) a.push('AUCUNE autre source ne confirme ce montant');
+    if (c.totalBDC != null && memeMontant(c.totalBDC, r)) {
+      a.push('le bon de commande'
+        + (c.pageBDC != null ? ' (page ' + c.pageBDC + ')' : '')
+        + ' totalise le même montant');
+    } else if (c.totalBDC != null) {
+      a.push('le bon de commande porte ' + eur(c.totalBDC) + ' €');
+    } else {
+      a.push('le bon de commande ne livre pas de total');
+    }
+    if (c.montantLettres != null && memeMontant(c.montantLettres, r)) {
+      a.push('la somme en toutes lettres dit la même chose');
+    } else if (c.montantLettres != null) {
+      a.push('la somme en toutes lettres se lit ' + eur(c.montantLettres)
+        + ' € — indication seulement, jamais retenue');
+    }
+    return a.join(' ; ');
+  }
+
+  /** Pourquoi le garde-fou des deux temoins n'a pas bloque cette correction.
+   *  Le cas « bon de commande et SUSI d'accord entre eux » ne peut pas se
+   *  presenter ici : `controler()` l'aurait classe « chiffre douteux » et
+   *  n'aurait pose aucune correction. On le dit quand meme, sans le supposer. */
+  function gardeFouCorrection(c) {
+    if (c.totalBDC == null) {
+      return 'Le bon de commande ne livre pas de total : le chèque est la seule'
+        + ' source en chiffres, et rien ne le contredit.';
+    }
+    if (c.susiNet != null && memeMontant(c.totalBDC, c.susiNet)) {
+      return 'Le bon de commande et SUSI s’accordent : ce cas relève de la lecture'
+        + ' douteuse, pas de la correction.';
+    }
+    return 'Le bon de commande (' + eur(c.totalBDC) + ' €) et SUSI ('
+      + eur(c.susiNet) + ' €) ne disent pas la même chose : la règle « aucune'
+      + ' source seule ne corrige contre deux sources concordantes » ne s’applique'
+      + ' pas, et la correction peut être proposée.';
+  }
+
+  /** Le rang du critere qui a rapproche la paire de sa ligne SUSI. Ecrire « 0 »
+   *  dans une colonne ne dit rien a un agent : on nomme le critere. L'ordre suit
+   *  exactement celui de `criteres` dans `rapprocher()`. */
+  var CRITERE_LIBELLE = [
+    'n° client identique',
+    'nom du bon de commande + montant concordant',
+    'nom du bon de commande',
+    'nom du titulaire du chèque + montant concordant',
+    'montant concordant + un mot du nom en commun',
+    'montant concordant seul'
+  ];
+  function critereEnMots(c) {
+    return CRITERE_LIBELLE[c.critere] || '';
+  }
+
+  function effetCorrection(c) {
+    if (c.ecart == null || cts(c.ecart) === 0) return '';
+    return c.ecart > 0
+      ? 'le client était sous-crédité de ' + eur(Math.abs(c.ecart))
+        + ' € — la correction lui rend son dû'
+      : 'le client était sur-crédité de ' + eur(Math.abs(c.ecart))
+        + ' € — la correction ramène la saisie au montant du chèque';
+  }
+
+  /** Le raisonnement complet, en etapes numerotees : ce qu'un agent doit pouvoir
+   *  relire avant de reporter la correction dans SUSI. */
+  function explicationCorrection(c) {
+    var ou = c.ligneSusi ? ' (ligne ' + c.ligneSusi + ' de ' + (c.source || 'l’export')
+                         : ' (' + (c.source || 'l’export');
+    return [
+      '1. Montant retenu : ' + eur(c.correction) + ' €, lu sur ' + origineMontant(c)
+        + '. Les chiffres font foi ; la somme en toutes lettres n’est qu’une indication.',
+      '2. Recoupement : ' + appuisCorrection(c) + '.',
+      '3. Comparaison : SUSI a enregistré ' + eur(c.susiNet) + ' €, soit '
+        + eur(Math.abs(c.ecart)) + ' € ' + (c.ecart > 0 ? 'de moins' : 'de plus') + '.',
+      '4. Garde-fou — ' + gardeFouCorrection(c),
+      '5. Correction portée dans l’onglet « SUSI corrigé » : ' + eur(c.susiNet)
+        + ' → ' + eur(c.correction) + ' €' + ou + ').',
+      '6. Effet : ' + effetCorrection(c) + '.'
+    ].join(' ');
+  }
+
+  var COLONNES_CORRECTION = [
+    ['client', 'Client — nom complet (bon de commande)'],
+    ['clientSusi', 'Nom dans SUSI'],
+    ['numClient', 'N° client'],
+    ['noCommande', 'N° commande'],
+    ['lot', 'Lot SUSI'],
+    ['ligneSusi', 'Ligne SUSI'],
+    ['source', 'Fichier SUSI'],
+    ['pageCheque', 'Page PDF — chèque'],
+    ['pageBDC', 'Page PDF — bon de commande'],
+    ['type', 'Problème rencontré'],
+    ['susiNet', 'Montant saisi dans SUSI — faux (€)'],
+    ['correction', 'Montant corrigé — retenu (€)'],
+    ['ecart', 'Écart apporté (€)'],
+    ['effet', 'Effet pour le client'],
+    ['texte', 'Constat'],
+    ['origine', 'Montant retenu — d’où il vient'],
+    ['appuis', 'Ce qui recoupe ce montant'],
+    ['gardeFou', 'Pourquoi la correction est proposée'],
+    ['explication', 'Comment la plateforme l’a corrigé — le détail'],
+    ['solution', 'Ce que l’agent doit faire'],
+    ['montantCase', 'Chèque — case en chiffres (€)'],
+    ['montantCheque', 'Chèque — en chiffres, retenu (€)'],
+    ['sommeLettres', 'Chèque — somme en toutes lettres'],
+    ['montantLettres', 'Chèque — lettres converties (€)'],
+    ['concordanceTexte', 'Lettres = chiffres ?'],
+    ['totalBDC', 'Bon de commande — total (€)'],
+    ['clientCheque', 'Nom porté par le chèque (titulaire du compte)'],
+    ['critere', 'Critère de rapprochement']
+  ];
+
+  var CORR_MONNAIE = ['susiNet', 'correction', 'ecart', 'montantCase',
+    'montantCheque', 'montantLettres', 'totalBDC'];
+  var CORR_ENTIERS = ['pageCheque', 'pageBDC', 'ligneSusi'];
+
+  /** Les colonnes calculees de la feuille. Elles decrivent le constat, elles ne
+   *  le rejugent pas : `correction` et `ecart` viennent tels quels de
+   *  `controler()`. */
+  var CORR_CALCULE = {
+    effet: effetCorrection, origine: origineMontant, appuis: appuisCorrection,
+    gardeFou: gardeFouCorrection, explication: explicationCorrection,
+    concordanceTexte: concordanceEnMots, critere: critereEnMots
+  };
+
+  function feuilleCorrection(resultat) {
+    var lignes = [COLONNES_CORRECTION.map(function (c) { return cel(c[1], true); })];
+    /* On lit la decision de `controler()`. On ne recalcule pas « est-ce une
+       correction ? » — c'est exactement l'erreur qui avait fait sortir un client
+       corrige a tort dans « SUSI corrige ». */
+    var corriges = resultat.constats.filter(function (c) {
+      return c.gravite === 'CORRECTION';
+    });
+    corriges.forEach(function (c) {
+      lignes.push(COLONNES_CORRECTION.map(function (col) {
+        var calc = CORR_CALCULE[col[0]];
+        var v = calc ? calc(c) : c[col[0]];
+        if (CORR_MONNAIE.indexOf(col[0]) >= 0) {
+          return v == null || v === '' ? cc('', 'vert') : cc(cts(v) / 100, 'vert');
+        }
+        if (CORR_ENTIERS.indexOf(col[0]) >= 0) return ce(v, 'vert');
+        return cc(v == null ? '' : v, 'vert');
+      }));
+    });
+    if (corriges.length === 0) {
+      var l = COLONNES_CORRECTION.map(function () { return cc(''); });
+      l[0] = cc('AUCUNE CORRECTION');
+      l[14] = cc('Aucun montant saisi dans SUSI ne diverge du montant en chiffres'
+        + ' du chèque. Les points restants, s’il y en a, sont dans l’onglet'
+        + ' « Vérification ».');
+      lignes.push(l);
+    }
+    return lignes;
+  }
+
+  /** Le classeur complet du controle : sept feuilles, tout le resultat. */
   function exporterXLSX(resultat, susi) {
     var b = resultat.bilan, po = resultat.pont;
 
@@ -2563,7 +2760,9 @@
     return classeurXLSX([
       { nom: 'SUSI corrigé', lignes: gs.grille,
         options: { figer: gs.enteteDetail, entete: gs.enteteDetail } },
-      /* Juste apres le livrable : la liste de ce qu'il reste a faire. */
+      /* Juste apres le livrable : ce qui a ete corrige, et pourquoi. */
+      { nom: 'Correction', lignes: feuilleCorrection(resultat) },
+      /* Puis la liste de ce qu'il reste a faire. */
       { nom: 'Vérification', lignes: feuilleVerification(resultat) },
       { nom: 'Constats', lignes: constats },
       { nom: 'Écart des totaux', lignes: pont },
@@ -2587,6 +2786,8 @@
     rapprocher: rapprocher, controler: controler,
     exporterCSV: exporterCSV, exporterXLSX: exporterXLSX,
     feuilleVerification: feuilleVerification, COLONNES_VERIF: COLONNES_VERIF,
+    feuilleCorrection: feuilleCorrection, COLONNES_CORRECTION: COLONNES_CORRECTION,
+    explicationCorrection: explicationCorrection,
     exporterSusiCSV: exporterSusiCSV, grilleSusiCorrige: grilleSusiCorrige,
     resumerPages: resumerPages,
     valeurRetenue: valeurRetenue,

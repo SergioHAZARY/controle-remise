@@ -674,7 +674,11 @@ function rendreBilan(b) {
   texte($('aide-export'),
     'Le téléchargement Excel rend d’abord le fichier au format SUSI, corrigé : '
     + 'lignes vertes pour les montants rectifiés, rouges pour les clients à saisir, '
-    + 'et le total exact des montants corrigés. Vient ensuite l’onglet Vérification — '
+    + 'et le total exact des montants corrigés. Vient ensuite l’onglet Correction — '
+    + b.corrections + ' montant' + (b.corrections > 1 ? 's' : '') + ' rectifié'
+    + (b.corrections > 1 ? 's' : '') + ', avec pour chacun le montant faux, le '
+    + 'montant retenu, d’où il vient, ce qui le recoupe et le détail pas à pas de '
+    + 'la façon dont la plateforme l’a corrigé. Puis l’onglet Vérification — '
     + aTraiter + ' ligne' + (aTraiter > 1 ? 's' : '') + ' à traiter, avec le constat, '
     + 'la façon de le résoudre et ce que dit chaque source. Puis Constats ('
     + etat.resultat.constats.length + ' lignes), Écart des totaux, Clients non saisis '

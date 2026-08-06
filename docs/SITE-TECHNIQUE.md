@@ -276,7 +276,7 @@ affiché :
 
 | Format | Contenu |
 |---|---|
-| **Excel** `.xlsx` | six feuilles. La première, **`SUSI corrigé`**, reproduit l'export SUSI à l'identique. La deuxième, **`Vérification`**, est la liste de travail de l'agent. Suivent *Constats*, *Écart des totaux*, *Clients non saisis*, *Synthèse*. Montants en **vrais nombres**, en-tête figé, filtre automatique. |
+| **Excel** `.xlsx` | sept feuilles. La première, **`SUSI corrigé`**, reproduit l'export SUSI à l'identique. La deuxième, **`Correction`**, rend compte de chaque montant rectifié : le montant faux, le montant retenu, d'où il vient, ce qui le recoupe, le garde-fou qui n'a pas bloqué, et le raisonnement en six étapes. La troisième, **`Vérification`**, est la liste de ce qu'il reste à faire. Suivent *Constats*, *Écart des totaux*, *Clients non saisis*, *Synthèse*. Montants en **vrais nombres**, en-tête figé, filtre automatique. |
 
 ### L'onglet `Vérification`
 

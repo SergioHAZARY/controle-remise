@@ -1217,21 +1217,29 @@ AFM.GRAVITES.forEach(g => {
    entrees zip sont stockees sans compression, donc aucun deflate n'intervient. */
 AFM.lireXLSX(classeur).then(relu => {
   console.log(String.fromCharCode(10) + '== Relecture du classeur ==');
-  verifie('6 feuilles relues', Array.isArray(relu) && relu.length === 6,
+  verifie('7 feuilles relues', Array.isArray(relu) && relu.length === 7,
           'feuilles : ' + (relu || []).length);
-  verifie('feuille 2 : l’onglet Vérification, avec son en-tete',
-          (relu[1].grille[0] || [])[0] === 'Gravité'
-            && (relu[1].grille[0] || []).indexOf('Comment le résoudre') > 0,
-          String((relu[1].grille[0] || []).slice(0, 3)));
 
-  const fS = relu[0].grille;
+  /* `lireXLSX` ne relit pas les noms d'onglets : il numerote. On retrouve donc
+     chaque feuille a son contenu, jamais a son rang — un rang fige se decale des
+     qu'un onglet est ajoute, et le test se met alors a mentir. C'est exactement
+     ce qui vient d'arriver en inserant « Correction ». */
+  const onglet = pred => (relu.find(f => pred(f.grille[0] || [], f.grille))
+                          || { grille: [] }).grille;
+  const aColonne = (e, t) => e.indexOf(t) >= 0;
+
+  const fVerif = onglet(e => e[0] === 'Gravité' && aColonne(e, 'Comment le résoudre'));
+  verifie('l’onglet Vérification est present, avec son en-tete',
+          fVerif.length > 0, String((fVerif[0] || []).slice(0, 3)));
+
+  const fS = onglet((e, g) => g.some(l => String((l || [])[9]) === 'Nom client'));
   verifie('feuille 1 : le format SUSI, en-tete du detail a sa place',
           fS.some(l => String((l || [])[9]) === 'Nom client'),
           'ligne trouvee : ' + fS.findIndex(l => String((l || [])[9]) === 'Nom client'));
   verifie('feuille 1 : la ligne Total porte un nombre',
           fS.some(l => String((l || [])[1]) === 'Total' && typeof (l || [])[12] === 'number'));
 
-  const f1 = relu[2].grille;
+  const f1 = onglet(e => e[0] === 'Gravité' && aColonne(e, 'Montant corrigé'));
   verifie('feuille 1 : en-tetes des constats',
           f1[0] && f1[0][0] === 'Gravité' && f1[0].indexOf('Montant corrigé') > 0,
           (f1[0] || []).slice(0, 3).join(' | '));
@@ -1251,17 +1259,74 @@ AFM.lireXLSX(classeur).then(relu => {
   verifie('les pages sont des NOMBRES dans la feuille Constats',
           f1.slice(1).some(l => typeof l[colDe('Page PDF — chèque')] === 'number'));
 
-  const f2 = relu[3].grille;
+  const f2 = onglet(e => e[0] === 'Poste');
   verifie('feuille 2 : le pont part du total des cheques',
           f2[1] && /Total des chèques lus/.test(String(f2[1][0])), String((f2[1] || [])[0]));
   verifie('feuille 2 : le pont finit par le controle',
           f2.some(l => /Contrôle/.test(String(l[0]))));
 
+  const fNS = onglet(e => aColonne(e, 'Où le trouver dans le PDF'));
   verifie('feuille 4 : clients non saisis, nommes par le bon de commande',
-          relu[4].grille[0] && /nom complet/i.test(String(relu[4].grille[0][0])),
-          String((relu[4].grille[0] || [])[0]));
+          fNS[0] && /nom complet/i.test(String(fNS[0][0])),
+          String((fNS[0] || [])[0]));
   verifie('feuille 6 : la synthese porte le total SUSI',
-          relu[5].grille.some(l => /Total saisi SUSI/.test(String(l[0]))));
+          onglet(e => e[0] === 'Indicateur').some(l => /Total saisi SUSI/.test(String(l[0]))));
+
+  /* ---- L'onglet « Correction » ------------------------------------------
+     Il rend compte de ce que la plateforme a corrige. Ce qu'on verifie ici,
+     c'est qu'il LIT le verdict au lieu de le refaire : rien d'autre qu'un
+     constat CORRECTION ne doit y figurer. */
+  const fC = onglet(e => aColonne(e, 'Comment la plateforme l’a corrigé — le détail'));
+  verifie('l’onglet Correction est present', fC.length > 0,
+          'colonnes : ' + (fC[0] || []).length);
+  const colC = nom => (fC[0] || []).indexOf(nom);
+  const corriges = res.constats.filter(c => c.gravite === 'CORRECTION');
+  verifie('une ligne par correction, pas une de plus',
+          fC.length === Math.max(corriges.length, 1) + 1,
+          fC.length + ' lignes pour ' + corriges.length + ' corrections');
+  const iFaux = colC('Montant saisi dans SUSI — faux (€)');
+  const iVrai = colC('Montant corrigé — retenu (€)');
+  const iExpl = colC('Comment la plateforme l’a corrigé — le détail');
+  verifie('les colonnes de la feuille Correction sont retrouvees par leur libelle',
+          iFaux > 0 && iVrai > 0 && iExpl > 0,
+          'faux ' + iFaux + ', vrai ' + iVrai + ', explication ' + iExpl);
+  verifie('les montants de la feuille Correction sont des NOMBRES',
+          corriges.length === 0
+            || fC.slice(1).every(l => typeof l[iFaux] === 'number'
+                                   && typeof l[iVrai] === 'number'),
+          'types : ' + [...new Set(fC.slice(1).map(l => typeof l[iVrai]))].join(','));
+  verifie('aucune ligne de la feuille Correction n’a montant faux = montant retenu',
+          fC.slice(1).every(l => typeof l[iVrai] !== 'number'
+                              || AFM.cts(l[iFaux]) !== AFM.cts(l[iVrai])));
+  verifie('l’explication cite le montant retenu et la ligne SUSI',
+          corriges.length === 0
+            || fC.slice(1).every(l => /Montant retenu/.test(String(l[iExpl]))
+                                   && /SUSI corrigé/.test(String(l[iExpl]))),
+          String((fC[1] || [])[iExpl]).slice(0, 90));
+  /* Une correction peut tenir sur les seuls chiffres du cheque. Quand c'est le
+     cas, la feuille doit le DIRE — sinon l'agent lit une liste de sources et
+     croit qu'elles concordent. L'invariant se verifie dans les deux sens. */
+  const iApp = colC('Ce qui recoupe ce montant');
+  const iBDC = colC('Bon de commande — total (€)');
+  const iLet = colC('Chèque — lettres converties (€)');
+  verifie('« AUCUNE autre source » est ecrit exactement quand rien ne recoupe',
+          fC.slice(1).every(l => {
+            const r = l[iVrai];
+            if (typeof r !== 'number') return true;
+            const recoupe = (typeof l[iBDC] === 'number' && AFM.cts(l[iBDC]) === AFM.cts(r))
+                         || (typeof l[iLet] === 'number' && AFM.cts(l[iLet]) === AFM.cts(r));
+            return /AUCUNE autre source/.test(String(l[iApp])) === !recoupe;
+          }),
+          fC.slice(1).map(l => String(l[iApp]).slice(0, 34)).join(' | '));
+
+  /* Le cas qui avait fait sortir PETIT corrige a tort : une lecture de cheque
+     douteuse n'est pas une correction, elle n'a rien a faire ici. */
+  const douteux = res.constats.filter(c => c.gravite === 'A VERIFIER'
+                                        && /douteux/.test(String(c.type)));
+  const iClient = colC('Client — nom complet (bon de commande)');
+  verifie('aucune lecture douteuse ne figure dans la feuille Correction',
+          douteux.every(d => !fC.slice(1).some(l => String(l[iClient]) === String(d.client))),
+          douteux.length + ' lecture(s) douteuse(s) dans le lot');
 }).catch(e => {
   verifie('le classeur se relit', false, e.message);
 }).then(() => {
