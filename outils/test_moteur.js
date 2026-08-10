@@ -72,6 +72,24 @@ console.log('\n== Montants ecrits en chiffres ==');
 ].forEach(([t, a]) => verifie(t + ' = ' + a, Math.abs(AFM.montant(t) - a) < 0.005,
                               'lu ' + AFM.montant(t)));
 
+/* LE SIGNE EURO COMME SEPARATEUR DECIMAL.
+   C'est ainsi qu'un montant s'ecrit sur un cheque, et l'extracteur le rend
+   maintenant tel quel. Le lecteur retirait le symbole d'abord et collait les
+   deux groupes : « 38€ 88c » devenait 3888. Sur un vrai lot, cela a produit une
+   correction proposee de 3 888,00 EUR contre un cheque de 38,88 — la piece
+   exacte que la regle « les chiffres font foi » aurait fait appliquer. */
+console.log('\n== Le signe euro comme separateur decimal ==');
+[['38€ 88c', 38.88], ['67€ 87', 67.87], ['64€87', 64.87], ['19€50c', 19.50],
+ ['19€5', 19.50], ['38 € 88 c', 38.88], ['48€88cts', 48.88], ['-12€50', -12.50],
+ ['48 EUR 88', 48.88],
+ /* et ce qui ne doit surtout PAS etre coupe : l'euro y est une unite */
+ ['126,72 €', 126.72], ['3 888 €', 3888], ['387.88', 387.88], ['3888', 3888]
+].forEach(([t, a]) => verifie('« ' + t + ' » = ' + a, AFM.montant(t) === a,
+                              'lu ' + AFM.montant(t)));
+[['€', null], ['abc', null], ['', null], [null, null]
+].forEach(([t, a]) => verifie('« ' + t + ' » illisible', AFM.montant(t) === a,
+                              'lu ' + AFM.montant(t)));
+
 /* ---------- 3. Beneficiaire vs client ---------- */
 console.log('\n== Nom du client sur le cheque ==');
 ['Atlas 111', 'ATLAS FORMEN', 'Atlas For Hen', 'Athas Formen', 'Atlas for Men Ill',

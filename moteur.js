@@ -558,8 +558,30 @@
   function montant(v) {
     if (v == null || v === '') return null;
     if (typeof v === 'number') return isFinite(v) ? v : null;
-    var s = String(v).replace(/[\s  ]/g, '').replace(/(EUR|€|â‚¬)/gi, '');
-    s = s.replace(/[^0-9.,\-]/g, '');
+    var s = String(v).replace(/[\s  ]/g, '');
+
+    /* LE SIGNE EURO PEUT ETRE LE SEPARATEUR DECIMAL.
+       C'est ainsi qu'un montant s'ecrit sur un cheque — « 38€ 88c » — et
+       l'extracteur le rend desormais tel quel. En retirant le symbole d'abord,
+       on collait les deux groupes : « 38€ 88c » devenait 3888, et le controle
+       proposait de corriger 38,88 en 3888,00 — quatre mille euros de moins pour
+       le client, sur un seul chiffre de trop.
+
+       Le symbole ne separe QUE s'il est entre deux groupes de chiffres et que
+       celui de droite tient sur deux chiffres — des centimes. Ailleurs
+       (« 126,72 € »), il reste une unite et se retire comme avant. */
+    var coupe = s.match(/^(-?\d[\d.,]*)(?:EUR|€|â‚¬|E)(\d{1,2})(?:C|CT|CTS|CENT|CENTS)?$/i);
+    if (coupe) {
+      var entiers = montant(coupe[1]);
+      if (entiers != null) {
+        var cent = parseInt(coupe[2], 10);
+        if (coupe[2].length === 1) cent *= 10;   /* « 19€5 » = 19,50 */
+        var signe = entiers < 0 ? -1 : 1;
+        return signe * (Math.abs(cts(entiers)) + cent) / 100;
+      }
+    }
+
+    s = s.replace(/(EUR|€|â‚¬)/gi, '').replace(/[^0-9.,\-]/g, '');
     if (!s || !/\d/.test(s)) return null;
     var dernierPoint = s.lastIndexOf('.'), derniereVirgule = s.lastIndexOf(',');
     if (dernierPoint >= 0 && derniereVirgule >= 0) {
