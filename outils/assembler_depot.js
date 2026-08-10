@@ -31,6 +31,7 @@ const PLAN = [
   ['site/construire.js', 'outils/construire.js'],
   ['site/verifier.js', 'outils/verifier.js'],
   ['site/test_moteur.js', 'outils/test_moteur.js'],
+  ['site/comparer_extractions.js', 'outils/comparer_extractions.js'],
   ['site/assembler_depot.js', 'outils/assembler_depot.js'],
 
   /* Les scripts locaux : lecture OCR des cheques, verification, declenchement */
