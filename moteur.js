@@ -558,6 +558,22 @@
   function montant(v) {
     if (v == null || v === '') return null;
     if (typeof v === 'number') return isFinite(v) ? v : null;
+    /* L'ESPACE AUSSI PEUT ETRE LE SEPARATEUR DECIMAL — « 568 98 ».
+       On le teste AVANT de retirer les blancs, sinon il ne reste rien a voir.
+       Deux chiffres a droite et aucun autre separateur : un groupe de milliers
+       en compte toujours TROIS, jamais deux. « 6 487 » reste donc intact. */
+    var brut = String(v).trim();
+    if (!/[.,]/.test(brut)) {
+      var espace = brut.match(/^(-?\d[\d\s  ]*?)[\s  ](\d{2})$/);
+      if (espace) {
+        var gauche = montant(espace[1]);
+        if (gauche != null) {
+          return (gauche < 0 ? -1 : 1)
+            * (Math.abs(cts(gauche)) + parseInt(espace[2], 10)) / 100;
+        }
+      }
+    }
+
     var s = String(v).replace(/[\s  ]/g, '');
 
     /* LE SIGNE EURO PEUT ETRE LE SEPARATEUR DECIMAL.
@@ -599,7 +615,17 @@
   /** Un nombre dont le separateur decimal a saute, decele par les euros ecrits
    *  en toutes lettres. Rend la valeur reparee, ou `null` s'il n'y a rien a
    *  reparer — c'est-a-dire dans tous les cas de simple desaccord. */
-  function separateurPerdu(valeur, lettres) {
+  /** La transcription ne portait-elle AUCUN separateur ? « 6487 » oui ;
+   *  « 6 487,00 » et « 568 98 » non — ceux-la se lisent, ils ne se reparent pas.
+   *  Sans ce verrou, un vrai montant de 6 487,00 EUR dont les lettres auraient ete
+   *  mal lues « soixante quatre euros » serait ramene a 64,87. */
+  function sansSeparateurVisible(brut) {
+    if (brut == null || brut === '') return false;
+    return /^-?\d+$/.test(String(brut).replace(/(EUR|€|â‚¬)/gi, '').trim());
+  }
+
+  function separateurPerdu(valeur, lettres, brut) {
+    if (brut !== undefined && !sansSeparateurVisible(brut)) return null;
     if (valeur == null || !lettres || !lettres.ok) return null;
     var eurosLettres = Math.trunc(cts(lettres.valeur) / 100);
     if (!eurosLettres) return null;
@@ -951,9 +977,15 @@
       var noCommande = champ(l, ['order_number']);
       var produits = champ(l, ['products']);
       var noClient = champ(l, ['num_client']);
-      var total = montant(champ(l, ['total_price']));
+      var totalBrut = champ(l, ['total_price']);
+      var total = montant(totalBrut);
       /* Les trois colonnes ajoutees a l'extracteur. Absentes des anciens exports :
          tout doit continuer de fonctionner sans elles. */
+      /* La transcription LITTERALE de la case, conservee telle quelle : c'est
+         elle qui dit si un separateur etait ecrit, et donc si un nombre sans
+         virgule est une virgule perdue ou un vrai montant rond. */
+      var caseBrut = champ(l, ['montant_chiffres', 'montant_chiffre',
+        'amount_figures', 'montant_case']);
       var mtCase = montant(champ(l, ['montant_chiffres', 'montant_chiffre',
         'amount_figures', 'montant_case']));
       var mtVerifie = montant(champ(l, ['montant_verifie', 'montant_verifié',
@@ -1032,9 +1064,11 @@
         montantCase: mtCase,
         montantVerifie: mtVerifie,
         montantLettresIA: mtLettresIA,
+        caseBrut: caseBrut,
         montantBrut: mtCheque,
         concordance: concord,
         total: total,
+        totalBrut: totalBrut,
         montantArticles: montant(champ(l, ['montant_articles'])),
         sommeLettresBDC: estBDC ? sommeLettres : '',
         fraisEnvoi: montant(champ(l, ['frais_envoi'])),
@@ -1135,16 +1169,17 @@
          ne peut donc pas se declencher sur un simple desaccord. */
       pr.separateurRepare = false;
       if (pr.lettres.ok) {
-        var repare = function (v) {
-          var r = separateurPerdu(v, pr.lettres);
+        var repare = function (v, brut) {
+          var r = separateurPerdu(v, pr.lettres, brut);
           if (r != null) pr.separateurRepare = true;
           return r == null ? v : r;
         };
+        var brutCase = pr.cheque ? pr.cheque.caseBrut : undefined;
         if (pr.cheque) {
-          pr.cheque.montant = repare(pr.cheque.montant);
-          pr.cheque.montantCase = repare(pr.cheque.montantCase);
+          pr.cheque.montant = repare(pr.cheque.montant, brutCase);
+          pr.cheque.montantCase = repare(pr.cheque.montantCase, brutCase);
         }
-        if (pr.bdc) pr.bdc.total = repare(pr.bdc.total);
+        if (pr.bdc) pr.bdc.total = repare(pr.bdc.total, pr.bdc.totalBrut);
         pr.montantCheque = pr.cheque ? pr.cheque.montant : null;
         pr.montantCase = pr.cheque ? pr.cheque.montantCase : null;
       }

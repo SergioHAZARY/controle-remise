@@ -268,6 +268,29 @@ console.log('\n== Le separateur decimal perdu ==');
             && AFM.cts(vrai.montantCheque) === 648700,
           AFM.eur(vrai.montantCheque));
 
+  /* LE VERROU DE LA TRANSCRIPTION LITTERALE.
+     On ne repare que ce qui ne portait AUCUN separateur. Un vrai montant de
+     6 487,00 EUR, ecrit avec ses separateurs, doit rester intact meme si la
+     lecture des lettres se trompe — sinon la reparation deviendrait une facon
+     detournee de laisser les lettres faire foi. */
+  const avecSeparateurs = jouer(
+    '19;;M B;;cheque;BQ;001;6 487,00;6 487,00;Soixante quatre euros;false;;;',
+    '20;2;Monsieur B;6 487,00;BON DE COMMANDE;;;;;;;[{}];A1;');
+  verifie('une transcription qui PORTE ses separateurs n’est jamais reparee',
+          avecSeparateurs.separateurRepare === false
+            && AFM.cts(avecSeparateurs.montantCheque) === 648700,
+          AFM.eur(avecSeparateurs.montantCheque));
+
+  /* L'ESPACE COMME SEPARATEUR : « 568 98 ». Il se LIT, il ne se repare pas. */
+  const espace = jouer(
+    '19;;M C;;cheque;BQ;001;568 98;568 98;cinq cent soixante huit euros quatre vingt dix huit centimes;true;;;',
+    '20;3;Monsieur C;568 98;BON DE COMMANDE;;;;;;;[{}];A1;');
+  verifie('« 568 98 » se lit 568,98 directement, sans reparation',
+          espace.separateurRepare === false
+            && AFM.cts(espace.montantCheque) === 56898
+            && AFM.cts(espace.totalBDC) === 56898,
+          AFM.eur(espace.montantCheque) + ' / ' + AFM.eur(espace.totalBDC));
+
   /* Sans lettres lisibles, on ne repare pas : il n'y aurait aucun temoin. */
   const sansLettres = jouer(
     '19;;M Z;;cheque;BQ;001;6487;6487;;;;;',
