@@ -234,6 +234,82 @@ console.log('\n== Chiffre mal lu sans bon de commande (cas service client) ==');
           avecBDC.map(c => c.type + '→' + c.correction).join(', '));
 }
 
+/* ---------- Une page muette ne passe plus en silence ----------
+   L'extracteur n'echoue pas toujours franchement : il rend parfois une ligne
+   dont on ne tire ni cheque ni bon de commande. Cette page ne produit alors
+   aucun rapprochement — et un controle par rapprochement ne peut pas signaler ce
+   qu'il n'a jamais recu.
+
+   Un lot reel l'a montre : page 55 illisible, page 56 portant son bon de
+   commande, et l'outil annoncait « chaque bon de commande extrait a trouve sa
+   ligne de paiement ». Le paiement, lui, n'avait jamais ete saisi.
+
+   C'est le pire endroit ou un paiement peut disparaitre : sans trace. */
+console.log('\n== Une page lue dont on ne tire rien ==');
+{
+  const ENT_V = 'page_number;num_client;nom_client;total_price;type;bank_name;'
+    + 'check_number;amount;somme_en_toutes_lettres;products;order_number;error';
+  const exV = AFM.lireExtraction(AFM.lireCSV([ENT_V,
+    '55;;;;;;;;;;;',
+    '56;9999999;Madame Test CLIENTE;44,88;BON DE COMMANDE;;;;;[{}];A1;'
+  ].join('\r\n')));
+
+  verifie('la page muette est relevee, et distinguee d’une erreur d’extraction',
+          exV.muettes.length === 1 && exV.muettes[0].page === 55
+            && exV.erreurs.length === 0,
+          exV.muettes.length + ' muette(s), ' + exV.erreurs.length + ' erreur(s)');
+
+  const rV = AFM.controler(exV, susi);
+  const alerte = rV.constats.filter(c => c.type === 'Page sans donnée exploitable');
+  verifie('elle produit un constat, au lieu de rester invisible',
+          alerte.length === 1 && /55/.test(alerte[0].pages),
+          alerte.length ? alerte[0].pages : 'aucun constat');
+  verifie('le constat dit ou un paiement peut disparaitre sans trace',
+          alerte.length === 1 && /sans que rien ne le signale/.test(alerte[0].texte),
+          alerte.length ? alerte[0].texte.slice(0, 60) : '—');
+
+  /* Et sans page muette, aucun constat de ce type : pas de fausse alerte. */
+  const exNet = AFM.lireExtraction(AFM.lireCSV([ENT_V,
+    '55;;M OU MME TEST;;cheque;BQ;001;44,88;quarante quatre euros 88;;;',
+    '56;9999999;Madame Test CLIENTE;44,88;BON DE COMMANDE;;;;;[{}];A1;'
+  ].join('\r\n')));
+  verifie('aucune fausse alerte quand toutes les pages parlent',
+          (exNet.muettes || []).length === 0
+            && !AFM.controler(exNet, susi).constats
+                 .some(c => c.type === 'Page sans donnée exploitable'));
+}
+
+/* L'extracteur pose desormais ses propres alertes de completude : il voit la
+   SEQUENCE des pages, que nous ne voyons plus une fois les paires formees. On
+   reprend sa remarque telle quelle plutot que de refaire la regle de notre cote
+   — une deuxieme copie finirait par diverger de la premiere. */
+console.log('\n== L\'alerte posee par l\'extracteur est reprise ==');
+{
+  const ENT_A = 'page_number;num_client;nom_client;total_price;type;bank_name;'
+    + 'check_number;amount;somme_en_toutes_lettres;products;order_number;'
+    + 'alerte_controle;error';
+  const rA = AFM.controler(AFM.lireExtraction(AFM.lireCSV([ENT_A,
+    '55;;M OU MME TEST;;cheque;BQ;001;44,88;quarante quatre euros 88;;;'
+      + 'paiement possiblement non saisi : chèque sans bon de commande adjacent;',
+    '56;9999999;Madame Test CLIENTE;44,88;BON DE COMMANDE;;;;;[{}];A1;;'
+  ].join('\r\n'))), susi);
+  const vus = rA.constats.filter(c => c.type === 'Page signalée par l’extracteur');
+  verifie('l’alerte de l’extracteur remonte dans les constats',
+          vus.length === 1 && /p55/.test(vus[0].texte)
+            && /sans bon de commande adjacent/.test(vus[0].texte),
+          vus.length ? vus[0].texte.slice(0, 70) : 'aucune');
+
+  /* Un export sans cette colonne — l'ancien format — ne doit rien declencher. */
+  const ENT_B = 'page_number;num_client;nom_client;total_price;type;bank_name;'
+    + 'check_number;amount;somme_en_toutes_lettres;products;order_number;error';
+  const rB = AFM.controler(AFM.lireExtraction(AFM.lireCSV([ENT_B,
+    '55;;M OU MME TEST;;cheque;BQ;001;44,88;quarante quatre euros 88;;;',
+    '56;9999999;Madame Test CLIENTE;44,88;BON DE COMMANDE;;;;;[{}];A1;'
+  ].join('\r\n'))), susi);
+  verifie('un export sans la colonne se comporte comme avant',
+          !rB.constats.some(c => c.type === 'Page signalée par l’extracteur'));
+}
+
 /* ---------- L'export SUSI est-il complet ? ----------
    Tout le controle suppose que le fichier recu porte bien toutes ses lignes. Un
    export tronque ferait apparaitre des clients « non saisis » qui l'etaient

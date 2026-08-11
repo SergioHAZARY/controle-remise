@@ -1066,6 +1066,11 @@
       pages.push({
         page: noPage,
         erreur: erreur,
+        /* L'extracteur signale desormais lui-meme les pages qu'il juge
+           incompletes — un cheque sans bon de commande voisin, par exemple. Il
+           voit la sequence des pages, que nous ne voyons plus une fois les paires
+           formees : sa remarque vaut la peine d'etre reprise plutot que refaite. */
+        alerte: champ(l, ['alerte_controle', 'alerte', 'control_alert']),
         vide: !erreur && !estCheque && !estBDC,
         nature: erreur ? 'erreur' : (estCheque ? 'cheque' : (estBDC ? 'bdc' : 'inconnu')),
         nomClient: champ(l, ['nom_client_complet', 'nom_complet', 'client_complet',
@@ -1126,9 +1131,24 @@
 
     /* Appariement chèque -> bon de commande : le PDF alterne, mais une page
        ratee decale tout. On avance donc en gardant le dernier chèque orphelin. */
-    var paires = [], enAttente = null, erreurs = [];
+    var paires = [], enAttente = null, erreurs = [], muettes = [];
     pages.forEach(function (p) {
       if (p.nature === 'erreur') { erreurs.push(p); return; }
+      /* UNE PAGE LUE DONT ON NE TIRE RIEN N'EST PAS UNE PAGE SANS PROBLEME.
+         L'extracteur n'a pas echoue — il a rendu une ligne — mais elle ne porte
+         ni cheque ni bon de commande reconnaissable. Cette page ne produit donc
+         aucun rapprochement, et un controle par rapprochement ne peut pas
+         signaler ce qu'il n'a jamais recu : elle passait en silence.
+
+         Un lot reel l'a montre : la page 55 illisible, la 56 portant son bon de
+         commande, et l'outil annoncait « chaque bon de commande extrait a trouve
+         sa ligne de paiement ». Le paiement, lui, n'avait jamais ete saisi.
+
+         Ce n'est pas la meme chose qu'une erreur d'extraction, et le remede
+         differe : une erreur se relance, une page muette se regarde — c'est
+         peut-etre un verso blanc, peut-etre un scan illisible. On la compte donc
+         a part, mais on la compte. */
+      if (p.vide) { muettes.push(p); return; }
       if (p.nature === 'cheque') {
         if (enAttente) paires.push({ cheque: enAttente, bdc: null });
         enAttente = p;
@@ -1248,7 +1268,7 @@
         + ' commande reconnu sur ' + pages.length + ' ligne(s). Vérifiez qu’il s’agit'
         + ' bien de l’export produit par l’extracteur PDF.');
     }
-    return { pages: pages, paires: paires, erreurs: erreurs };
+    return { pages: pages, paires: paires, erreurs: erreurs, muettes: muettes };
   }
 
   /** LE NOM DU CLIENT : LE BON DE COMMANDE, A DEFAUT SUSI, JAMAIS LE CHEQUE.
@@ -1756,6 +1776,59 @@
           + ' apparaîtront comme non saisis.'
       });
     });
+
+    /* Les alertes que l'extracteur a posees lui-meme. Il voit la SEQUENCE des
+       pages — un cheque sans bon de commande voisin, un bon de commande orphelin
+       — que nous ne voyons plus une fois les paires formees. Sa remarque se
+       reprend telle quelle : la refaire de notre cote serait une deuxieme copie
+       de la meme regle, et elles finiraient par diverger. */
+    var alertees = (extraction.pages || []).filter(function (p) {
+      return p.alerte && String(p.alerte).trim();
+    });
+    if (alertees.length) {
+      constats.push({
+        gravite: 'A VERIFIER', type: 'Page signalée par l’extracteur',
+        client: '', clientBDC: '', clientSusi: '', clientCheque: '',
+        clientSource: '', lot: '', source: '', ligneSusi: '',
+        pages: resumerPages(alertees.map(function (p) { return p.page; })),
+        pageCheque: null, pageBDC: null, noCommande: '', numClient: '',
+        montantCheque: null, montantLettres: null, montantCase: null,
+        concordance: null, sommeLettres: '',
+        totalBDC: null, susiNet: null, correction: null, ecart: null,
+        texte: 'L’extracteur signale ' + alertees.length + ' page(s) incomplète(s) : '
+          + alertees.slice(0, 4).map(function (p) {
+              return 'p' + p.page + ' — ' + String(p.alerte).trim();
+            }).join(' ; ')
+          + (alertees.length > 4 ? ' ; …' : '') + '.',
+        solution: 'Ouvrir ces pages du PDF : l’extracteur y a vu un chèque ou un'
+          + ' bon de commande sans son vis-à-vis. Un paiement peut s’y trouver'
+          + ' sans qu’aucun rapprochement ne le révèle.'
+      });
+    }
+
+    /* Pages lues dont rien n'a pu etre tire. Elles ne produisent aucun
+       rapprochement : sans ce constat, elles n'existent nulle part. */
+    var muettes = extraction.muettes || [];
+    if (muettes.length) {
+      var pagesMuettes = muettes.map(function (p) { return p.page; });
+      constats.push({
+        gravite: 'A REEXTRAIRE', type: 'Page sans donnée exploitable',
+        client: '', clientBDC: '', clientSusi: '', clientCheque: '',
+        clientSource: '', lot: '', source: '', ligneSusi: '',
+        pages: resumerPages(pagesMuettes), pageCheque: null, pageBDC: null,
+        noCommande: '', numClient: '',
+        montantCheque: null, montantLettres: null, montantCase: null,
+        concordance: null, sommeLettres: '',
+        totalBDC: null, susiNet: null, correction: null, ecart: null,
+        texte: muettes.length + ' page(s) ont été lues sans qu’aucun chèque ni bon'
+          + ' de commande n’y soit reconnu : ' + resumerPages(pagesMuettes)
+          + '. Elles ne peuvent donc être rapprochées d’aucune ligne SUSI, et un'
+          + ' paiement peut s’y trouver sans que rien ne le signale.',
+        solution: 'Ouvrir ces pages du PDF. Si l’une porte un chèque ou un bon de'
+          + ' commande, le saisir à la main ou relancer l’extraction sur elle :'
+          + ' c’est le seul endroit où un paiement peut disparaître sans trace.'
+      });
+    }
 
     /* Pages que l'extracteur n'a pas pu lire. */
     if (extraction.erreurs.length) {
