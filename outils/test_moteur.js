@@ -220,6 +220,67 @@ console.log('\n== Chiffre mal lu sans bon de commande (cas service client) ==');
           avecBDC.map(c => c.type + '→' + c.correction).join(', '));
 }
 
+/* ---------- La contre-expertise de notre lecture des lettres ----------
+   L'extracteur rend sa propre lecture des lettres en nombre. Deux lecteurs
+   independants sur la meme source : quand ils divergent, l'un se trompe et rien
+   ne dit lequel. Notre lecture cesse alors de pouvoir temoigner.
+
+   Mesure sur un lot reel de 45 cheques : trois divergences, et dans les TROIS
+   c'est NOTRE lecture qui etait fausse — les centimes perdus sur une graphie
+   inattendue. Sans ce garde-fou, ces pages fondaient un temoignage faux. */
+console.log('\n== Deux lectures des lettres : la contre-expertise ==');
+{
+  const ENT_L = 'page_number;num_client;nom_client;total_price;type;bank_name;'
+    + 'check_number;amount;montant_chiffres;somme_en_toutes_lettres;'
+    + 'montant_lettres_valeur;montant_concordance;products;order_number;error';
+  const paire = (lettres, valeurIA) => AFM.lireExtraction(AFM.lireCSV([ENT_L,
+    '21;;M OU MME DOMINIQUE BAUDON;;cheque;BQ;001;101.84;101,84;' + lettres
+      + ';' + valeurIA + ';true;;;'
+  ].join('\r\n'))).paires[0];
+
+  /* Le cas reel : « Cent un Euros 84 CT Euros » — nous lisons 101,00 */
+  const contredite = paire('Cent un Euros 84 CT Euros', '101.84');
+  verifie('notre lecture perd bien les centimes sur cette graphie',
+          contredite.montantLettres != null
+            && AFM.cts(contredite.montantLettres) === 10100,
+          'lu ' + contredite.montantLettres);
+  verifie('la divergence avec l’extracteur est relevee',
+          contredite.lettresContredites === true,
+          'nous ' + contredite.montantLettres + ', extracteur ' + contredite.lettresIA);
+  verifie('une lecture contredite ne peut plus servir de temoin',
+          contredite.lettres.contredite === true);
+  /* Ici « 84 » est un mot que notre lecteur ne resout pas : la formulation « mal
+     lue » est plus precise que « deux lectures divergentes », et passe donc
+     devant. Ce qui compte est qu'aucune des deux n'affirme un montant. */
+  const motsDeContredite = AFM.concordanceEnMots(
+    Object.assign({}, contredite, { concordance: false }));
+  verifie('la concordance n’affirme aucun montant sur une lecture contredite',
+          /mal lue|deux lectures divergentes/.test(motsDeContredite)
+            && !/NON — les lettres disent/.test(motsDeContredite),
+          motsDeContredite);
+
+  /* Une lecture SANS mot inconnu, centimes lus, mais contredite : c'est la
+     branche propre a la contre-expertise. */
+  const propre = paire('Cent un euros quatre vingt', '101.84');
+  const motsPropre = AFM.concordanceEnMots(
+    Object.assign({}, propre, { concordance: false }));
+  verifie('une lecture propre mais contredite est nommee comme telle',
+          /deux lectures divergentes/.test(motsPropre), motsPropre);
+
+  /* Quand les deux lecteurs s'accordent, rien ne change. */
+  const accord = paire('Cent un euros et quatre vingt quatre centimes', '101.84');
+  verifie('deux lectures d’accord : aucune defiance',
+          accord.lettresContredites === false
+            && AFM.cts(accord.montantLettres) === 10184,
+          'lu ' + accord.montantLettres);
+  /* Et sans seconde opinion, on ne change rien non plus : l'ancien comportement
+     doit survivre a un extracteur qui ne fournit pas le champ. */
+  const sansIA = paire('Cent un euros et quatre vingt quatre centimes', '');
+  verifie('sans seconde opinion, le comportement d’origine est conserve',
+          sansIA.lettresContredites === false && sansIA.lettresIA == null,
+          'lettresIA = ' + sansIA.lettresIA);
+}
+
 /* Le cas qui a motive la regle : chiffres concordants partout, lettres seules
    divergentes. Ce n'est PAS une anomalie, et surtout pas une correction. */
 console.log('\n== Chiffres concordants, lettres divergentes ==');

@@ -946,6 +946,12 @@
         'amount_figures', 'montant_case']));
       var mtVerifie = montant(champ(l, ['montant_verifie', 'montant_verifié',
         'montant_confirme', 'amount_verified']));
+      /* La lecture des lettres PAR L'EXTRACTEUR, en nombre. Ce n'est pas une
+         reference de plus : c'est une SECONDE OPINION sur la meme source, faite
+         par un lecteur independant du notre. Elle sert a savoir quand notre
+         propre lecture merite d'etre crue. */
+      var mtLettresIA = montant(champ(l, ['montant_lettres_valeur',
+        'montant_lettres', 'somme_lettres_valeur', 'amount_words_value']));
       var concord = booleen(champ(l, ['montant_concordance', 'concordance',
         'amount_match', 'montants_concordent']));
 
@@ -1013,6 +1019,7 @@
         montant: mtCase != null ? mtCase : (mtVerifie != null ? mtVerifie : mtCheque),
         montantCase: mtCase,
         montantVerifie: mtVerifie,
+        montantLettresIA: mtLettresIA,
         montantBrut: mtCheque,
         concordance: concord,
         total: total,
@@ -1084,6 +1091,25 @@
         ? pr.cheque.concordance : null;
       pr.lettres = pr.cheque ? montantEnLettres(pr.cheque.sommeLettres) : { ok: false, raison: 'aucun chèque apparié' };
       pr.montantLettres = pr.lettres.ok ? pr.lettres.valeur : null;
+
+      /* CONTRE-EXPERTISE DE NOTRE PROPRE LECTURE.
+         L'extracteur rend desormais sa lecture des lettres en nombre. Deux
+         lecteurs independants sur la meme source : quand ils divergent, l'un des
+         deux se trompe, et rien ne dit lequel. Notre lecture cesse alors d'etre
+         sure — elle ne peut plus servir de temoin, ni fonder un signalement.
+
+         Mesure sur un lot reel de 45 cheques : trois divergences, et dans les
+         TROIS c'est notre lecture qui etait fausse — les centimes perdus sur une
+         graphie inattendue (« Cent un Euros 84 CT Euros » lu 101,00 au lieu de
+         101,84). Sans ce garde-fou, ces pages fondaient un temoignage faux.
+
+         Le sens est a sens unique : cette contre-expertise ne peut que RETIRER de
+         la confiance. La lecture de l'extracteur ne devient jamais notre
+         reference — les chiffres du cheque le restent. */
+      pr.lettresIA = pr.cheque ? pr.cheque.montantLettresIA : null;
+      pr.lettresContredites = !!(pr.lettresIA != null && pr.lettres.ok
+        && !memeMontant(pr.lettres.valeur, pr.lettresIA));
+      if (pr.lettresContredites) pr.lettres.contredite = true;
       pr.totalBDC = pr.bdc ? pr.bdc.total : null;
       pr.numClient = (pr.bdc && pr.bdc.numClient) || '';
     });
@@ -1266,7 +1292,9 @@
          « quarante huit E. quatres » : une lecture douteuse ne peut pas temoigner.
          Et ce temoin ne peut que BLOQUER une correction, jamais en creer une :
          les chiffres restent la reference. */
-      var lettresNettes = p.lettres && p.lettres.ok
+      /* « Nette » exige aussi que la seconde lecture ne la contredise pas : deux
+         lecteurs qui divergent ne font pas une lecture sure. */
+      var lettresNettes = p.lettres && p.lettres.ok && !p.lettres.contredite
         && p.lettres.centimesLus && p.lettres.confiance === 'haute';
       var accordLettresSusi = p.totalBDC == null && lettresNettes
         && p.montantLettres != null
@@ -2540,6 +2568,11 @@
     if (lu.inconnus && lu.inconnus.length) {
       return 'somme en lettres mal lue (« ' + lu.inconnus.slice(0, 3).join(' ')
         + ' ») — non retenue, les chiffres font foi';
+    }
+    /* Deux lecteurs, deux resultats : on ne peut affirmer ni l'un ni l'autre. */
+    if (lu.contredite) {
+      return 'deux lectures divergentes de la somme en lettres — aucune retenue,'
+        + ' les chiffres font foi';
     }
     if (!lu.centimesLus) {
       return 'centimes non lus dans les lettres — les chiffres font foi';
