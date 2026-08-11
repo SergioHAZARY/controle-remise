@@ -995,9 +995,22 @@
         numClient: normaliserId(noClient),
         codeAvantage: champ(l, ['code_avantage']),
         noCommande: noCommande,
-        /* La reference du cheque, du plus sur au moins sur : le recoupement de
-           l'extracteur, puis la case en chiffres, puis l'ancien champ. */
-        montant: mtVerifie != null ? mtVerifie : (mtCase != null ? mtCase : mtCheque),
+        /* LA CASE EN CHIFFRES D'ABORD, ET NON LE RECOUPEMENT DE L'EXTRACTEUR.
+           `montant_verifie` n'est pas une lecture, c'est un ARBITRAGE : l'extracteur
+           y tranche entre la case et la somme en lettres. Or il ne dispose que de
+           deux temoins, quand le controle en a quatre — il voit aussi le total du
+           bon de commande et la ligne SUSI. Lui laisser le dernier mot, c'est jeter
+           l'information avant de s'en servir, et sans recours : le champ ecrase.
+
+           Le jour ou cet arbitrage a bascule sur « les lettres font foi », la mesure
+           a montre ce qu'il en coutait sur un lot reel : 16 % des sommes en lettres
+           illisibles ou porteuses de mots inconnus, 4 % sans centimes — « Cent un
+           Euros 84 CT Euros » devenant 101,00 contre une case a 101,84.
+
+           On retient donc la case, puis l'arbitrage en secours quand la case manque,
+           puis l'ancien champ. Le desaccord avec les lettres n'est pas perdu pour
+           autant : il est signale, parce que la banque paie sur les lettres. */
+        montant: mtCase != null ? mtCase : (mtVerifie != null ? mtVerifie : mtCheque),
         montantCase: mtCase,
         montantVerifie: mtVerifie,
         montantBrut: mtCheque,
