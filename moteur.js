@@ -624,6 +624,20 @@
     return /^-?\d+$/.test(String(brut).replace(/(EUR|€|â‚¬)/gi, '').trim());
   }
 
+  /** Le meme separateur perdu, mais decele par un TEMOIN CHIFFRE plutot que par
+   *  les lettres : le total du bon de commande, ou la ligne SUSI. Quand la case
+   *  vaut exactement cent fois ce que dit le temoin et qu'elle ne portait aucun
+   *  separateur, il n'y a pas d'ambiguite — personne ne paie cent fois sa commande.
+   *
+   *  C'est le cas que les lettres ne rattrapaient pas : sur un lot reel, 11
+   *  cheques illisibles en toutes lettres portaient 60 266 EUR de faux doute, et
+   *  le total affiche annoncait 62 855 EUR pour 50 cheques de catalogue. */
+  function separateurPerduContre(valeur, temoin, brut) {
+    if (valeur == null || temoin == null) return null;
+    if (!sansSeparateurVisible(brut)) return null;
+    return cts(valeur) === cts(temoin) * 100 ? temoin : null;
+  }
+
   function separateurPerdu(valeur, lettres, brut) {
     if (brut !== undefined && !sansSeparateurVisible(brut)) return null;
     if (valeur == null || !lettres || !lettres.ok) return null;
@@ -1182,6 +1196,28 @@
         if (pr.bdc) pr.bdc.total = repare(pr.bdc.total, pr.bdc.totalBrut);
         pr.montantCheque = pr.cheque ? pr.cheque.montant : null;
         pr.montantCase = pr.cheque ? pr.cheque.montantCase : null;
+      }
+
+      /* Quand les lettres sont illisibles, le total du bon de commande fait le
+         temoin. Une case qui vaut exactement cent fois la commande, et qui ne
+         portait aucun separateur, n'est pas un desaccord : c'est une virgule
+         tombee. Personne ne paie cent fois sa commande. */
+      if (pr.cheque && pr.bdc) {
+        var contreBDC = separateurPerduContre(pr.cheque.montantCase,
+          pr.bdc.total, pr.cheque.caseBrut);
+        if (contreBDC == null) {
+          contreBDC = separateurPerduContre(pr.cheque.montant,
+            pr.bdc.total, pr.cheque.caseBrut);
+        }
+        if (contreBDC != null) {
+          pr.separateurRepare = true;
+          if (separateurPerduContre(pr.cheque.montantCase, pr.bdc.total,
+              pr.cheque.caseBrut) != null) pr.cheque.montantCase = contreBDC;
+          if (separateurPerduContre(pr.cheque.montant, pr.bdc.total,
+              pr.cheque.caseBrut) != null) pr.cheque.montant = contreBDC;
+          pr.montantCheque = pr.cheque.montant;
+          pr.montantCase = pr.cheque.montantCase;
+        }
       }
 
       pr.lettresIA = pr.cheque ? pr.cheque.montantLettresIA : null;

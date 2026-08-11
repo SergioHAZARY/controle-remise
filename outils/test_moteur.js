@@ -291,6 +291,35 @@ console.log('\n== Le separateur decimal perdu ==');
             && AFM.cts(espace.totalBDC) === 56898,
           AFM.eur(espace.montantCheque) + ' / ' + AFM.eur(espace.totalBDC));
 
+  /* LE BON DE COMMANDE COMME TEMOIN, QUAND LES LETTRES SONT ILLISIBLES.
+     Sur un lot reel, 11 cheques dont la somme en lettres etait illisible
+     portaient 60 266 EUR de faux doute, et le total affiche annoncait
+     62 855 EUR pour 50 cheques de catalogue. Une case qui vaut exactement cent
+     fois la commande n'est pas un desaccord : personne ne paie cent fois. */
+  const contreBDC = jouer(
+    '3;;M A;;cheque;BQ;001;5487;5487;xxxx yyyy;false;;;',
+    '4;1;Monsieur A;54,87;BON DE COMMANDE;;;;;;;[{}];A1;');
+  verifie('lettres illisibles : le bon de commande fait le temoin du facteur cent',
+          contreBDC.separateurRepare === true
+            && AFM.cts(contreBDC.montantCheque) === 5487,
+          AFM.eur(contreBDC.montantCheque));
+
+  const pasCent = jouer(
+    '3;;M B;;cheque;BQ;001;5487;5487;xxxx yyyy;false;;;',
+    '4;2;Monsieur B;60,00;BON DE COMMANDE;;;;;;;[{}];A1;');
+  verifie('un ecart qui n’est PAS un facteur cent ne repare rien',
+          pasCent.separateurRepare === false
+            && AFM.cts(pasCent.montantCheque) === 548700,
+          AFM.eur(pasCent.montantCheque));
+
+  const separateurEcrit = jouer(
+    '3;;M C;;cheque;BQ;001;54,87;54,87;xxxx;false;;;',
+    '4;3;Monsieur C;0,5487;BON DE COMMANDE;;;;;;;[{}];A1;');
+  verifie('une case qui porte sa virgule n’est jamais reparee contre le bon de commande',
+          separateurEcrit.separateurRepare === false
+            && AFM.cts(separateurEcrit.montantCheque) === 5487,
+          AFM.eur(separateurEcrit.montantCheque));
+
   /* Sans lettres lisibles, on ne repare pas : il n'y aurait aucun temoin. */
   const sansLettres = jouer(
     '19;;M Z;;cheque;BQ;001;6487;6487;;;;;',
