@@ -562,7 +562,18 @@
        On le teste AVANT de retirer les blancs, sinon il ne reste rien a voir.
        Deux chiffres a droite et aucun autre separateur : un groupe de milliers
        en compte toujours TROIS, jamais deux. « 6 487 » reste donc intact. */
-    var brut = String(v).trim();
+    /* LE SYMBOLE MONETAIRE PEUT ENCADRER LE MONTANT AUTANT QUE LE COUPER.
+       Un vrai lot rend « €144€83 », « 38 88€ », « € 73,86- » : le symbole est
+       tantot en tete, tantot en queue, tantot les deux, et parfois suivi d'un
+       tiret. Tant qu'il reste colle au nombre, les regles de separateur qui
+       suivent ne le reconnaissent pas et les deux groupes se collent :
+       « €144€83 » devenait 14 483. On degage donc le pourtour AVANT de chercher
+       le separateur, sans toucher a ce qui est entre les chiffres. */
+    var brut = String(v).trim()
+      .replace(/^(?:EUR|€|â‚¬)\s*(?=[\d-])/i, '')
+      .replace(/\s*(?:EUR|€|â‚¬)\s*$/i, '')
+      .replace(/[-–—]\s*$/, '')
+      .trim();
     if (!/[.,]/.test(brut)) {
       var espace = brut.match(/^(-?\d[\d\s  ]*?)[\s  ](\d{2})$/);
       if (espace) {
@@ -574,7 +585,7 @@
       }
     }
 
-    var s = String(v).replace(/[\s  ]/g, '');
+    var s = brut.replace(/[\s  ]/g, '');
 
     /* LE SIGNE EURO PEUT ETRE LE SEPARATEUR DECIMAL.
        C'est ainsi qu'un montant s'ecrit sur un cheque — « 38€ 88c » — et

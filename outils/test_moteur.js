@@ -72,6 +72,20 @@ console.log('\n== Montants ecrits en chiffres ==');
 ].forEach(([t, a]) => verifie(t + ' = ' + a, Math.abs(AFM.montant(t) - a) < 0.005,
                               'lu ' + AFM.montant(t)));
 
+/* LES GRAPHIES REELLES D'UN LOT, RELEVEES UNE A UNE.
+   L'extracteur a inventorie ce qu'il rendait sur 100 pages d'un lot : le
+   separateur est bien transcrit, mais sous toutes ses formes. Le symbole
+   monetaire encadre parfois le montant au lieu de le couper — « €144€83 »,
+   « 38 88€ », « € 73,86- » — et tant qu'il reste colle au nombre, les regles de
+   separateur ne le reconnaissent pas : les deux groupes se collent et 144,83
+   devient 14 483. C'est le mecanisme qui a produit dix cheques a cent fois leur
+   valeur sur un lot reel. */
+console.log('\n== Les graphies relevees sur un lot reel ==');
+[['144 83', 144.83], ['€144€83', 144.83], ['64€90', 64.90], ['38 88€', 38.88],
+ ['54,87 €', 54.87], ['€ 73,86-', 73.86], ['24E89', 24.89]
+].forEach(([t, a]) => verifie('« ' + t + ' » = ' + a, AFM.montant(t) === a,
+                              'lu ' + AFM.montant(t)));
+
 /* LE SIGNE EURO COMME SEPARATEUR DECIMAL.
    C'est ainsi qu'un montant s'ecrit sur un cheque, et l'extracteur le rend
    maintenant tel quel. Le lecteur retirait le symbole d'abord et collait les
