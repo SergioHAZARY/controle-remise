@@ -312,13 +312,30 @@ console.log('\n== Le separateur decimal perdu ==');
             && AFM.cts(pasCent.montantCheque) === 548700,
           AFM.eur(pasCent.montantCheque));
 
-  const separateurEcrit = jouer(
-    '3;;M C;;cheque;BQ;001;54,87;54,87;xxxx;false;;;',
-    '4;3;Monsieur C;0,5487;BON DE COMMANDE;;;;;;;[{}];A1;');
-  verifie('une case qui porte sa virgule n’est jamais reparee contre le bon de commande',
-          separateurEcrit.separateurRepare === false
-            && AFM.cts(separateurEcrit.montantCheque) === 5487,
-          AFM.eur(separateurEcrit.montantCheque));
+  /* Contre un temoin CHIFFRE, la transcription n'a pas a etre nue : le verrou du
+     separateur protege la reparation fondee sur les LETTRES, ou le temoin est
+     faible. Un total de bon de commande est un nombre, et le rapport de cent est
+     exact. Applique ici a tort, ce verrou laissait dix cheques d'un lot reel a
+     cent fois leur valeur. */
+  [['5487', 'case nue'],
+   ['5487,00', 'case avec virgule'],
+   ['5 487,00', 'case avec espace et virgule']
+  ].forEach(([graphie, quoi]) => {
+    const p = jouer(
+      '3;;M C;;cheque;BQ;001;' + graphie + ';' + graphie + ';xxxx;false;;;',
+      '4;3;Monsieur C;54,87;BON DE COMMANDE;;;;;;;[{}];A1;');
+    verifie('facteur cent contre le bon de commande — ' + quoi,
+            p.separateurRepare === true && AFM.cts(p.montantCheque) === 5487,
+            AFM.eur(p.montantCheque));
+  });
+
+  const memeMontantPartout = jouer(
+    '3;;M F;;cheque;BQ;001;54,87;54,87;xxxx;false;;;',
+    '4;6;Monsieur F;54,87;BON DE COMMANDE;;;;;;;[{}];A1;');
+  verifie('sans aucun facteur, rien n’est touche',
+          memeMontantPartout.separateurRepare === false
+            && AFM.cts(memeMontantPartout.montantCheque) === 5487,
+          AFM.eur(memeMontantPartout.montantCheque));
 
   /* Sans lettres lisibles, on ne repare pas : il n'y aurait aucun temoin. */
   const sansLettres = jouer(

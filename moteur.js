@@ -632,9 +632,15 @@
    *  C'est le cas que les lettres ne rattrapaient pas : sur un lot reel, 11
    *  cheques illisibles en toutes lettres portaient 60 266 EUR de faux doute, et
    *  le total affiche annoncait 62 855 EUR pour 50 cheques de catalogue. */
-  function separateurPerduContre(valeur, temoin, brut) {
-    if (valeur == null || temoin == null) return null;
-    if (!sansSeparateurVisible(brut)) return null;
+  function separateurPerduContre(valeur, temoin) {
+    if (valeur == null || temoin == null || cts(temoin) === 0) return null;
+    /* Pas de verrou sur la transcription ici, et c'est voulu. Ce verrou protege
+       la reparation FONDEE SUR LES LETTRES, ou le temoin est faible : une lecture
+       de cursive peut se tromper. Un total de bon de commande est un nombre, et
+       le rapport de cent est exact. Un cheque de 5 487,00 EUR pour une commande
+       de 54,87 EUR n'existe pas, que la case porte une virgule ou non — c'est
+       d'ailleurs ce verrou, applique a tort ici, qui laissait dix cheques a cent
+       fois leur valeur sur un lot reel. */
     return cts(valeur) === cts(temoin) * 100 ? temoin : null;
   }
 
@@ -1203,11 +1209,9 @@
          portait aucun separateur, n'est pas un desaccord : c'est une virgule
          tombee. Personne ne paie cent fois sa commande. */
       if (pr.cheque && pr.bdc) {
-        var contreBDC = separateurPerduContre(pr.cheque.montantCase,
-          pr.bdc.total, pr.cheque.caseBrut);
+        var contreBDC = separateurPerduContre(pr.cheque.montantCase, pr.bdc.total);
         if (contreBDC == null) {
-          contreBDC = separateurPerduContre(pr.cheque.montant,
-            pr.bdc.total, pr.cheque.caseBrut);
+          contreBDC = separateurPerduContre(pr.cheque.montant, pr.bdc.total);
         }
         if (contreBDC != null) {
           pr.separateurRepare = true;
