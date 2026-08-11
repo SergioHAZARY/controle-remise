@@ -596,6 +596,18 @@
     return isFinite(n) ? n : null;
   }
 
+  /** Un nombre dont le separateur decimal a saute, decele par les euros ecrits
+   *  en toutes lettres. Rend la valeur reparee, ou `null` s'il n'y a rien a
+   *  reparer — c'est-a-dire dans tous les cas de simple desaccord. */
+  function separateurPerdu(valeur, lettres) {
+    if (valeur == null || !lettres || !lettres.ok) return null;
+    var eurosLettres = Math.trunc(cts(lettres.valeur) / 100);
+    if (!eurosLettres) return null;
+    if (Math.trunc(cts(valeur) / 100) === eurosLettres) return null;
+    var divise = cts(valeur) / 10000;
+    return Math.trunc(cts(divise) / 100) === eurosLettres ? divise : null;
+  }
+
   /** Un montant en centimes entiers. Les sommes d'argent se comptent en
    *  centimes, pas en flottants : additionner cinquante montants a deux
    *  decimales en flottant finit par deplacer une decimale. */
@@ -1106,6 +1118,37 @@
          Le sens est a sens unique : cette contre-expertise ne peut que RETIRER de
          la confiance. La lecture de l'extracteur ne devient jamais notre
          reference — les chiffres du cheque le restent. */
+      /* LE SEPARATEUR DECIMAL PERDU.
+         Un chèque de 64,87 € est ressorti a 6487,00 — et le bon de commande avec,
+         puisque la meme graphie les traverse tous les deux. Les deux temoins
+         disaient donc la meme betise, et le garde-fou ne pouvait pas jouer.
+
+         Mais la somme en toutes lettres, elle, disait « Soixante quatre euros ».
+         Les EUROS s'ecrivent en mots entiers : c'est la partie fiable de la
+         lecture, meme quand les centimes sont illisibles. Un montant de
+         6 487 euros s'ecrirait « six mille quatre cent quatre-vingt-sept ». Les
+         lettres ne se contentent donc pas de diverger : elles designent l'erreur.
+
+         On ne repare que si diviser par cent rend le nombre COHERENT AVEC LES
+         EUROS EN LETTRES. Sur le cas miroir — lettres 20,88 contre une case a
+         29,88 — 0,2988 ne donne pas 20 euros : rien n'est touche. La reparation
+         ne peut donc pas se declencher sur un simple desaccord. */
+      pr.separateurRepare = false;
+      if (pr.lettres.ok) {
+        var repare = function (v) {
+          var r = separateurPerdu(v, pr.lettres);
+          if (r != null) pr.separateurRepare = true;
+          return r == null ? v : r;
+        };
+        if (pr.cheque) {
+          pr.cheque.montant = repare(pr.cheque.montant);
+          pr.cheque.montantCase = repare(pr.cheque.montantCase);
+        }
+        if (pr.bdc) pr.bdc.total = repare(pr.bdc.total);
+        pr.montantCheque = pr.cheque ? pr.cheque.montant : null;
+        pr.montantCase = pr.cheque ? pr.cheque.montantCase : null;
+      }
+
       pr.lettresIA = pr.cheque ? pr.cheque.montantLettresIA : null;
       pr.lettresContredites = !!(pr.lettresIA != null && pr.lettres.ok
         && !memeMontant(pr.lettres.valeur, pr.lettresIA));
@@ -1500,8 +1543,15 @@
           reference: reference,
           totalBDC: p.totalBDC, susiNet: s.net,
           correction: correction, ecart: ecart,
+          separateurRepare: p.separateurRepare,
           critere: lien.critere
-        }, a));
+        }, a, p.separateurRepare ? {
+          /* Une valeur reparee ne doit jamais passer sans le dire : l'agent doit
+             pouvoir aller verifier la page sur laquelle on a corrige une lecture. */
+          texte: (a.texte || '') + ' Le montant en chiffres a été lu sans virgule'
+            + ' et rétabli à ' + eur(reference) + ' € : la somme en toutes lettres'
+            + ' annonce ' + Math.trunc(cts(p.montantLettres) / 100) + ' euros.'
+        } : null));
       });
     });
 

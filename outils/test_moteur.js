@@ -220,6 +220,64 @@ console.log('\n== Chiffre mal lu sans bon de commande (cas service client) ==');
           avecBDC.map(c => c.type + '→' + c.correction).join(', '));
 }
 
+/* ---------- Le separateur decimal perdu ----------
+   Un cheque de 64,87 EUR est ressorti a 6487,00 — et le bon de commande avec,
+   la meme graphie les traversant tous les deux. Les deux temoins disaient donc
+   la meme betise, et la regle des deux temoins ne pouvait pas jouer.
+
+   Mais les lettres disaient « Soixante quatre euros ». Les EUROS s'ecrivent en
+   mots entiers : c'est la partie fiable, meme quand les centimes sont illisibles.
+   6 487 euros s'ecrirait « six mille quatre cent quatre-vingt-sept ».
+
+   On ne repare QUE si diviser par cent rend le nombre coherent avec les euros en
+   lettres. Un simple desaccord ne suffit pas — sinon la reparation deviendrait
+   l'arbitrage qu'on refuse depuis le debut. */
+console.log('\n== Le separateur decimal perdu ==');
+{
+  const ENT_S = 'page_number;num_client;nom_client;total_price;type;bank_name;'
+    + 'check_number;amount;montant_chiffres;somme_en_toutes_lettres;'
+    + 'montant_concordance;products;order_number;error';
+  const jouer = (chq, bdc) => AFM.lireExtraction(AFM.lireCSV(
+    [ENT_S, chq, bdc].filter(Boolean).join('\r\n'))).paires[0];
+
+  const casse = jouer(
+    '19;;M OU MME LUCIENNE MULLER;;cheque;BQ;001;6487;6487;Soixante quatre euros;false;;;',
+    '20;14902703;Madame Lucienne MULLER;6487;BON DE COMMANDE;;;;;;;[{}];A1;');
+  verifie('6487 avec « Soixante quatre euros » est retabli a 64,87',
+          AFM.cts(casse.montantCheque) === 6487, AFM.eur(casse.montantCheque));
+  verifie('le bon de commande est retabli lui aussi',
+          AFM.cts(casse.totalBDC) === 6487, AFM.eur(casse.totalBDC));
+  verifie('la reparation est signalee',
+          casse.separateurRepare === true);
+
+  /* Le cas miroir : un simple desaccord ne doit RIEN declencher. */
+  const miroir = jouer(
+    '19;;M X;;cheque;BQ;001;29.88;29,88;Vingt euros quatre vingt huit centimes;false;;;',
+    '20;111;Monsieur X;34.98;BON DE COMMANDE;;;;;;;[{}];A1;');
+  verifie('un desaccord ordinaire ne declenche aucune reparation',
+          miroir.separateurRepare === false
+            && AFM.cts(miroir.montantCheque) === 2988,
+          AFM.eur(miroir.montantCheque));
+
+  /* Et un vrai montant a quatre chiffres reste intact. */
+  const vrai = jouer(
+    '19;;M Y;;cheque;BQ;001;6487;6487;six mille quatre cent quatre vingt sept euros;true;;;',
+    '20;222;Monsieur Y;6487;BON DE COMMANDE;;;;;;;[{}];A1;');
+  verifie('un montant de 6 487 EUR reellement ecrit en lettres reste intact',
+          vrai.separateurRepare === false
+            && AFM.cts(vrai.montantCheque) === 648700,
+          AFM.eur(vrai.montantCheque));
+
+  /* Sans lettres lisibles, on ne repare pas : il n'y aurait aucun temoin. */
+  const sansLettres = jouer(
+    '19;;M Z;;cheque;BQ;001;6487;6487;;;;;',
+    '20;333;Monsieur Z;6487;BON DE COMMANDE;;;;;;;[{}];A1;');
+  verifie('sans somme en lettres lisible, aucune reparation',
+          sansLettres.separateurRepare === false
+            && AFM.cts(sansLettres.montantCheque) === 648700,
+          AFM.eur(sansLettres.montantCheque));
+}
+
 /* ---------- La contre-expertise de notre lecture des lettres ----------
    L'extracteur rend sa propre lecture des lettres en nombre. Deux lecteurs
    independants sur la meme source : quand ils divergent, l'un se trompe et rien
