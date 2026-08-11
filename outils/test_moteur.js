@@ -234,6 +234,40 @@ console.log('\n== Chiffre mal lu sans bon de commande (cas service client) ==');
           avecBDC.map(c => c.type + '→' + c.correction).join(', '));
 }
 
+/* ---------- L'export SUSI est-il complet ? ----------
+   Tout le controle suppose que le fichier recu porte bien toutes ses lignes. Un
+   export tronque ferait apparaitre des clients « non saisis » qui l'etaient
+   parfaitement, et l'agent irait ressaisir des paiements deja enregistres.
+
+   Le fichier porte de quoi le verifier : l'en-tete du lot annonce le montant
+   BRUT, avant annulations. Piege a eviter — le compare au NET donne un faux
+   ecart des qu'un paiement est annule : sur un lot reel, en-tete 139,54,
+   annulation 38,88, net 100,66. Les trois chiffres sont justes ensemble. */
+console.log('\n== L\'export SUSI est-il complet ? ==');
+const susiTous = fs.readdirSync(path.join(racine, 'cp afm'))
+  .filter(n => /[.]xls$/i.test(n))
+  .map(n => AFM.lireSUSI(AFM.lireXLS(new Uint8Array(
+    fs.readFileSync(path.join(racine, 'cp afm', n)))), n));
+susiTous.forEach(f => {
+  if (!f.enteteLot || f.enteteLot.montantLot == null) return;
+  const brut = f.lignes.reduce((a, l) =>
+    a + AFM.cts(l.paiement != null ? l.paiement : l.net), 0);
+  verifie('« ' + f.fichier.slice(0, 38) + ' » : les lignes retombent sur l en-tete',
+          brut === AFM.cts(f.enteteLot.montantLot),
+          AFM.eur(brut / 100) + ' contre ' + AFM.eur(f.enteteLot.montantLot));
+});
+verifie('un export ampute est signale',
+        (() => {
+  const complet = susiTous.filter(f => f.lignes.length > 3)[0];
+  if (!complet) return false;
+  /* On retire une ligne : l'en-tete du lot ne colle plus. */
+  const ampute = Object.assign({}, complet, {
+    lignes: complet.lignes.slice(0, complet.lignes.length - 1)
+  });
+  const r = AFM.controler(ex, [ampute]);
+  return r.constats.some(c => c.type === 'Export SUSI incomplet');
+})());
+
 /* ---------- Le montant seul ne rapproche pas ----------
    Sur un lot de cinquante cheques de catalogue, les montants se repetent. Un
    client absent de SUSI se trouvait apparie a la ligne d'un AUTRE client, au seul

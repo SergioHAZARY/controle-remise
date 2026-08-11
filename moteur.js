@@ -1717,6 +1717,46 @@
       });
     });
 
+    /* L'EXPORT SUSI EST-IL COMPLET ?
+       Tout le controle repose sur l'idee que le fichier recu contient bien toutes
+       ses lignes. Un export tronque — une feuille copiee a moitie, un filtre
+       laisse actif — ferait apparaitre des clients « non saisis » qui l'etaient
+       parfaitement, et l'agent irait ressaisir des paiements deja enregistres.
+
+       Le fichier porte lui-meme de quoi le verifier : l'en-tete du lot annonce un
+       montant, et c'est le BRUT, avant annulations. On le recoupe.
+
+       Sur les six exports connus, le controle passe — il ne sert donc a rien
+       aujourd'hui. C'est exactement pour cela qu'il faut le poser maintenant : le
+       jour ou il servira, personne ne l'aura vu venir. */
+    susi.forEach(function (fichier) {
+      if (!fichier.enteteLot || fichier.enteteLot.montantLot == null) return;
+      var brut = fichier.lignes.reduce(function (a, l) {
+        return a + cts(l.paiement != null ? l.paiement : l.net);
+      }, 0);
+      var annonce = cts(fichier.enteteLot.montantLot);
+      if (brut === annonce) return;
+      constats.push({
+        gravite: 'A VERIFIER', type: 'Export SUSI incomplet',
+        client: '', clientBDC: '', clientSusi: '', clientCheque: '',
+        clientSource: '', lot: fichier.enteteLot.lot || '',
+        source: fichier.fichier, ligneSusi: '',
+        pages: '', pageCheque: null, pageBDC: null,
+        noCommande: '', numClient: '',
+        montantCheque: null, montantLettres: null, montantCase: null,
+        concordance: null, sommeLettres: '',
+        totalBDC: null, susiNet: null, correction: null, ecart: null,
+        texte: 'Le fichier annonce ' + eur(annonce / 100) + ' € dans son en-tête de'
+          + ' lot, mais ses ' + fichier.lignes.length + ' lignes de paiement en'
+          + ' totalisent ' + eur(brut / 100) + ' € — soit '
+          + eur(Math.abs(brut - annonce) / 100) + ' € d’écart.',
+        solution: 'Ce fichier est probablement incomplet : une partie des lignes'
+          + ' manque, ou un filtre était actif à l’export. Le récupérer en entier'
+          + ' avant de traiter le lot — sans quoi des clients bien saisis'
+          + ' apparaîtront comme non saisis.'
+      });
+    });
+
     /* Pages que l'extracteur n'a pas pu lire. */
     if (extraction.erreurs.length) {
       var pagesKO = extraction.erreurs.map(function (p) { return p.page; });
