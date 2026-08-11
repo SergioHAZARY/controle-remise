@@ -234,6 +234,49 @@ console.log('\n== Chiffre mal lu sans bon de commande (cas service client) ==');
           avecBDC.map(c => c.type + '→' + c.correction).join(', '));
 }
 
+/* ---------- Le montant seul ne rapproche pas ----------
+   Sur un lot de cinquante cheques de catalogue, les montants se repetent. Un
+   client absent de SUSI se trouvait apparie a la ligne d'un AUTRE client, au seul
+   motif qu'ils portaient la meme somme. Il disparaissait alors de la liste des
+   non-saisis — un lot reel a livre « Aucun » alors qu'une page manquait — et la
+   ligne SUSI de son voisin etait consommee. Deux clients perdus pour un
+   rapprochement invente. */
+console.log('\n== Un client absent de SUSI ne se cache pas derriere un montant ==');
+{
+  const ENT_M = 'page_number;num_client;nom_client;total_price;type;bank_name;'
+    + 'check_number;amount;montant_chiffres;somme_en_toutes_lettres;'
+    + 'montant_concordance;products;order_number;error';
+  /* 44,88 EUR est le montant d'une ligne SUSI existante, au nom d'une autre
+     cliente. Le client ci-dessous, lui, n'est nulle part dans SUSI. */
+  const csvAbsent = [ENT_M,
+    '55;;M OU MME ROBERT DUPONTEL;;cheque;BQ;001;44,88;44,88;quarante quatre euros 88;true;;;',
+    '56;9999999;Monsieur Robert DUPONTEL;44,88;BON DE COMMANDE;;;;;;;[{}];Z9;'
+  ].join('\r\n');
+  const res = AFM.controler(AFM.lireExtraction(AFM.lireCSV(csvAbsent)), susi);
+
+  const absents = res.constats.filter(c => c.gravite === 'NON SAISI');
+  verifie('le client absent de SUSI est signale, malgre un montant qui existe ailleurs',
+          absents.length === 1 && /DUPONTEL/i.test(absents[0].client),
+          absents.map(c => c.client).join(', ') || 'aucun');
+  verifie('ses deux pages du PDF sont nommees',
+          absents.length === 1 && absents[0].pageCheque === 55
+            && absents[0].pageBDC === 56,
+          absents.length ? absents[0].pageCheque + '/' + absents[0].pageBDC : '—');
+
+  const oublie = res.pont.postes.filter(p => p.cle === 'oublie')[0];
+  verifie('le pont porte le poste « clients non saisis », pas « Aucun »',
+          !!oublie && oublie.entrees.length === 1
+            && AFM.cts(Math.abs(oublie.total)) === 4488,
+          oublie ? oublie.entrees.length + ' entree(s)' : 'poste absent');
+
+  /* Et la ligne SUSI qui n'a plus de bon de commande doit apparaitre elle aussi :
+     visible des deux cotes vaut mieux qu'un appariement faux et silencieux. */
+  verifie('la ligne SUSI liberee est signalee sans bon de commande',
+          res.constats.some(c => c.type === 'Saisie sans bon de commande'),
+          res.constats.filter(c => c.gravite !== 'CONFORME')
+            .map(c => c.type).slice(0, 3).join(' | '));
+}
+
 /* ---------- Le separateur decimal perdu ----------
    Un cheque de 64,87 EUR est ressorti a 6487,00 — et le bon de commande avec,
    la meme graphie les traversant tous les deux. Les deux temoins disaient donc

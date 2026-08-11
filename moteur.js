@@ -1329,7 +1329,29 @@
          d'ecart. */
       function (p, l) { return memeFamille(p, l, p.motsNom) && montantConcorde(p, l); },
       function (p, l) { return montantConcorde(p, l) && communs(p.motsNom, l.motsNom).length > 0; },
-      function (p, l) { return montantConcorde(p, l); }
+      /* LE MONTANT SEUL NE RAPPROCHE QUE CE QUI N'A PAS DE NOM.
+         Dernier recours, et le plus dangereux : sur un lot de cinquante cheques
+         de catalogue, les montants se repetent — 24,89 revient trois fois. Un
+         client absent de SUSI se trouvait alors apparie a la ligne d'un autre,
+         au seul motif qu'ils portaient la meme somme. Il disparaissait de la
+         liste des non-saisis, et la ligne SUSI de son voisin etait consommee.
+         Deux clients perdus pour un rapprochement invente.
+
+         Un lot reel l'a montre : la page 55/56 n'a jamais ete signalee non
+         saisie, et l'onglet « Clients non saisis » annoncait « Aucun ».
+
+         Quand le bon de commande donne un nom, ce nom doit peser. S'il ne
+         partage RIEN avec celui de SUSI, ce n'est pas le meme client : on refuse
+         le rapprochement, le client part en non-saisi et la ligne SUSI en saisie
+         sans bon de commande. Deux constats visibles valent mieux qu'un
+         appariement faux et silencieux.
+
+         Le montant seul reste admis quand la paire ne livre aucune identite —
+         cheque a l'ordre d'Atlas, bon de commande manquant : il n'y a alors rien
+         qui puisse contredire, et refuser ne dirait rien de plus. */
+      function (p, l) {
+        return montantConcorde(p, l) && !Object.keys(p.motsIdentite).length;
+      }
     ];
 
     criteres.forEach(function (critere, rang) {
