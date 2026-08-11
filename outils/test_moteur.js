@@ -180,6 +180,46 @@ verifie('GUILLERMIN : bon de commande 34,98 € ≠ chèque 29,88 €',
         pour('GUILLERMIN').some(c => c.type === 'Bon de commande ≠ chèque'),
         pour('GUILLERMIN').map(c => c.type).join(', '));
 
+/* ---------- Le cas remonte par le service client ----------
+   Un chiffre mal lu, SANS bon de commande pour le contredire.
+
+   Case « 24E89 » : le 2 lu 8, donc 84,89. Les lettres disent nettement 24,89, et
+   SUSI aussi. Le controle proposait une correction — deux erreurs a la fois : un
+   montant faux, et la confiance perdue de l'agent.
+
+   La regle des deux temoins ne jouait pas : elle ne comptait que le bon de
+   commande ET SUSI. Quand le bon de commande manque, les lettres nettes en
+   tiennent lieu. Elles ne peuvent que BLOQUER, jamais corriger.
+
+   Et le contre-exemple qui borne la regle, dans la foulee : chez GUILLERMIN,
+   lettres et SUSI s'accordent aussi contre la case — mais la c'est la case qui a
+   raison. La difference est le bon de commande, present chez l'un, absent chez
+   l'autre. C'est pourquoi le temoin des lettres ne vaut QUE sans bon de commande. */
+console.log('\n== Chiffre mal lu sans bon de commande (cas service client) ==');
+{
+  const ENT_C = 'page_number;num_client;nom_client;total_price;type;bank_name;'
+    + 'check_number;amount;montant_chiffres;somme_en_toutes_lettres;'
+    + 'montant_concordance;products;order_number;error';
+  const chq = '21;;M OU MME DOMINIQUE BAUDON;;cheque;BQ;001;89.88;89,88;'
+    + 'Trente neuf euros quatre vingt huit centimes;false;;;';
+  const bdc = '22;0012549847;Madame Dominique BAUDON;89.88;BON DE COMMANDE;;;;;;;[{}];A1;';
+  const jouer = l => AFM.controler(AFM.lireExtraction(AFM.lireCSV([ENT_C].concat(l).join('\r\n'))), susi)
+    .constats.filter(c => /BAUDON/i.test(c.client));
+
+  const sansBDC = jouer([chq]);
+  verifie('sans bon de commande : AUCUNE correction proposee',
+          sansBDC.every(c => c.correction == null),
+          sansBDC.map(c => c.type + '→' + c.correction).join(', '));
+  verifie('sans bon de commande : la lecture du chèque est declaree douteuse',
+          sansBDC.some(c => c.type === 'Montant en chiffres du chèque douteux'),
+          sansBDC.map(c => c.type).join(', '));
+
+  const avecBDC = jouer([chq, bdc]);
+  verifie('avec un bon de commande qui confirme la case : la correction revient',
+          avecBDC.some(c => c.correction != null && AFM.cts(c.correction) === 8988),
+          avecBDC.map(c => c.type + '→' + c.correction).join(', '));
+}
+
 /* Le cas qui a motive la regle : chiffres concordants partout, lettres seules
    divergentes. Ce n'est PAS une anomalie, et surtout pas une correction. */
 console.log('\n== Chiffres concordants, lettres divergentes ==');

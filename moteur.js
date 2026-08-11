@@ -1234,11 +1234,45 @@
         });
       }
 
-      /* Les deux garde-fous ont besoin de savoir si le bon de commande et SUSI
-         s'accordent : on le calcule une fois, ici. */
+      /* Les garde-fous ont besoin de savoir qui s'accorde avec qui : on le calcule
+         une fois, ici, avant tout usage. */
       var accordBDCSusi = p.totalBDC != null && s.net != null
         && memeMontant(p.totalBDC, s.net);
-      var chiffreDouteux = accordBDCSusi && reference != null
+
+      /* LES LETTRES SONT UN TEMOIN, MEME SI ELLES NE FONT PAS REFERENCE.
+         Un chiffre mal lu ne se corrige pas tout seul : il faut deux temoins pour
+         le mettre en doute. Le bon de commande en est un — mais il manque parfois,
+         et alors une case lue « 84,89 » quand la banque a paye 24,89 passait pour
+         une erreur de saisie de SUSI. C'est le cas remonte par le service client :
+         case « 24E89 », le 2 lu 8, bon de commande absent, correction proposee.
+
+         Quand la somme en lettres se lit NETTEMENT et dit la meme chose que SUSI,
+         cela fait deux sources contre une lecture : le meme compte que le bon de
+         commande et SUSI. On ne corrige donc pas, on fait verifier.
+
+         DEUX GARDE-FOUS : ce temoin ne vaut QUE lorsque le bon de commande est
+         absent, et seulement si les lettres se lisent nettement.
+
+         La restriction au bon de commande absent n'est pas de la prudence, c'est
+         une necessite demontree. Un autre lot presente l'image miroir exacte :
+         lettres 20,88 = SUSI 20,88 contre une case a 29,88 — et la, c'est la CASE
+         qui a raison, les lettres ayant ete mal lues vers la meme valeur que la
+         saisie fautive. Lettres et SUSI d'accord ne prouve donc rien par soi-meme.
+         Ce qui separe les deux cas, c'est le bon de commande : present dans l'un
+         (34,98) ou le controle doit continuer a corriger, absent dans l'autre ou
+         rien ne contredisait la case. Les deux ont leur test de non-regression.
+
+         `lettresNettes` — aucun mot inconnu, centimes lus — evite de rejouer
+         « quarante huit E. quatres » : une lecture douteuse ne peut pas temoigner.
+         Et ce temoin ne peut que BLOQUER une correction, jamais en creer une :
+         les chiffres restent la reference. */
+      var lettresNettes = p.lettres && p.lettres.ok
+        && p.lettres.centimesLus && p.lettres.confiance === 'haute';
+      var accordLettresSusi = p.totalBDC == null && lettresNettes
+        && p.montantLettres != null
+        && s.net != null && memeMontant(p.montantLettres, s.net);
+
+      var chiffreDouteux = (accordBDCSusi || accordLettresSusi) && reference != null
         && !memeMontant(reference, s.net);
       /* Le montant est-il confirme par deux autres sources que le cheque ? Cela
          sert aux deux garde-fous qui suivent, donc on le calcule ici — l'utiliser
@@ -1254,9 +1288,8 @@
          « conforme », meme si le bon de commande et SUSI s'accordent avec les
          chiffres : c'est peut-etre la banque qui a credite autre chose. On ne
          corrige pas pour autant, les chiffres restent la reference ; on demande
-         qu'un oeil aille voir la page. */
-      var lettresNettes = p.lettres && p.lettres.ok
-        && p.lettres.centimesLus && p.lettres.confiance === 'haute';
+         qu'un oeil aille voir la page. `lettresNettes` est calcule plus haut : les
+         garde-fous en ont besoin avant. */
       var ecartLettres = (p.montantLettres != null && reference != null)
         ? (cts(p.montantLettres) - cts(reference)) / 100 : null;
 
