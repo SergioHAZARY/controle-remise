@@ -234,6 +234,55 @@ console.log('\n== Chiffre mal lu sans bon de commande (cas service client) ==');
           avecBDC.map(c => c.type + '→' + c.correction).join(', '));
 }
 
+/* ---------- Trente-deux anomalies, ou une seule ? ----------
+   Un agent du service client : « il me dit qu'il y a 32 cheques sans bon de
+   commande alors qu'il y en a bien ». Il avait raison. Les bons de commande
+   existaient ; c'est le PDF extrait qui s'arretait avant la fin du lot.
+
+   L'outil enumerait le symptome — une ligne par paiement orphelin — sans jamais
+   nommer la cause, et le laissait chercher. Quand le tiers d'un lot n'a pas de
+   contrepartie, ce n'est plus une liste d'anomalies : c'est un fait unique. */
+console.log('\n== Une extraction qui ne couvre pas le lot le dit ==');
+{
+  const grille = AFM.grilleCSV(AFM.decoder(
+    fs.readFileSync(path.join(racine, 'result pdf', 'PDF 50CH15.csv'))));
+  const enCSV = g => g.map(l => l.map(c => {
+    const t = String(c == null ? '' : c);
+    return /["\r\n;]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t;
+  }).join(';')).join('\r\n');
+  const lot = [AFM.lireSUSI(AFM.lireXLS(new Uint8Array(fs.readFileSync(
+    path.join(racine, 'cp afm', '09072026FR ATLAS III FID 50CH15 SUSI.xls')))),
+    '50CH15.xls')];
+
+  /* L'extraction s'arrete a la page 40 : la moitie du lot reste sans contrepartie. */
+  const tronque = enCSV([grille[0]].concat(
+    grille.slice(1).filter(l => +l[0] <= 40)));
+  const rT = AFM.controler(AFM.lireExtraction(AFM.lireCSV(tronque)), lot);
+  const couverture = rT.constats.filter(
+    c => c.type === 'L’extraction ne couvre pas tout le lot');
+  verifie('une extraction tronquee est nommee comme telle',
+          couverture.length === 1, couverture.length + ' constat(s)');
+  verifie('le constat chiffre ce qui manque, et le montant en jeu',
+          couverture.length === 1 && /30 lignes de paiement sur 50/.test(couverture[0].texte)
+            && /1463\.52/.test(couverture[0].texte),
+          couverture.length ? couverture[0].texte.slice(0, 80) : '—');
+  verifie('il dit de ne PAS traiter les lignes une par une avant cela',
+          couverture.length === 1 && /une par une/.test(couverture[0].solution));
+
+  /* Il doit se lire AVANT les trente lignes qu'il explique. */
+  const aVerifier = rT.constats.filter(c => c.gravite === 'A VERIFIER');
+  verifie('il arrive en tete des lignes qu’il explique',
+          aVerifier.length > 1
+            && aVerifier[0].type === 'L’extraction ne couvre pas tout le lot',
+          aVerifier.length ? aVerifier[0].type : 'aucun');
+
+  /* Et sur le lot complet, aucune alerte : pas de fausse frayeur. */
+  const rC = AFM.controler(
+    AFM.lireExtraction(AFM.lireCSV(enCSV(grille))), lot);
+  verifie('aucune alerte quand l’extraction couvre le lot',
+          !rC.constats.some(c => c.type === 'L’extraction ne couvre pas tout le lot'));
+}
+
 /* ---------- Une page muette ne passe plus en silence ----------
    L'extracteur n'echoue pas toujours franchement : il rend parfois une ligne
    dont on ne tire ni cheque ni bon de commande. Cette page ne produit alors

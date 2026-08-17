@@ -1714,6 +1714,54 @@
 
     /* Lignes SUSI sans bon de commande en face. */
     var extractionIncomplete = extraction.erreurs.length > 0;
+    /* TRENTE-DEUX ANOMALIES OU UNE SEULE ?
+       Quand une poignee de lignes SUSI n'a pas de bon de commande, ce sont des
+       cas a regarder un par un. Quand c'est le tiers du lot, ce n'est plus une
+       liste d'anomalies : c'est un fait unique — l'extraction ne couvre pas ce
+       lot — et les trente-deux lignes n'en sont que le symptome.
+
+       Un agent l'a signale ainsi : « il me dit qu'il y a 32 cheques sans bon de
+       commande alors qu'il y en a bien ». Il avait raison : les bons de commande
+       existaient, c'est le PDF extrait qui s'arretait avant. L'outil enumerait
+       le symptome sans jamais nommer la cause, et le laissait chercher.
+
+       On pose donc le fait en tete de liste, avec les numeros de ligne concernes.
+       Le detail reste dessous : il sert a savoir QUI manque, une fois qu'on sait
+       POURQUOI. */
+    var parFichier = {};
+    rappro.susiSeuls.forEach(function (s) {
+      var cle = s.source || '';
+      (parFichier[cle] = parFichier[cle] || []).push(s);
+    });
+    Object.keys(parFichier).forEach(function (nom) {
+      var orphelines = parFichier[nom];
+      var fichier = susi.filter(function (f) { return f.fichier === nom; })[0];
+      var total = fichier ? fichier.lignes.length : 0;
+      if (orphelines.length < 5 || !total || orphelines.length < total / 4) return;
+      var lignes = orphelines.map(function (s) { return s.ligneFeuille; })
+        .filter(function (n) { return n != null; }).sort(function (a, b) { return a - b; });
+      var manque = orphelines.reduce(function (a, s) { return a + cts(s.net || 0); }, 0);
+      constats.push({
+        gravite: 'A VERIFIER', type: 'L’extraction ne couvre pas tout le lot',
+        client: '', clientBDC: '', clientSusi: '', clientCheque: '',
+        clientSource: '', lot: (fichier && fichier.enteteLot && fichier.enteteLot.lot) || '',
+        source: nom, ligneSusi: '',
+        pages: '', pageCheque: null, pageBDC: null, noCommande: '', numClient: '',
+        montantCheque: null, montantLettres: null, montantCase: null,
+        concordance: null, sommeLettres: '',
+        totalBDC: null, susiNet: null, correction: null, ecart: null,
+        texte: orphelines.length + ' lignes de paiement sur ' + total + ' n’ont aucune'
+          + ' page correspondante dans le PDF extrait'
+          + (lignes.length ? ' (lignes ' + resumerPages(lignes) + ')' : '')
+          + ', pour ' + eur(manque / 100) + ' €. Ce n’est pas '
+          + orphelines.length + ' anomalies : c’est une extraction incomplète.',
+        solution: 'Les bons de commande existent probablement — c’est le PDF'
+          + ' extrait qui s’arrête avant. Vérifier que l’extraction a bien porté'
+          + ' sur toutes les pages du document, puis relancer le contrôle. Ne pas'
+          + ' traiter les lignes ci-dessous une par une avant cela.'
+      });
+    });
+
     rappro.susiSeuls.forEach(function (s) {
       var annule = s.annulation != null && Math.abs(s.annulation) >= 0.005;
       constats.push({
