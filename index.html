@@ -194,6 +194,17 @@ button[disabled]:hover { border-color: var(--filet-fort); color: var(--encre); }
 .tuile .v { font: 650 26px/1.05 var(--mono); font-variant-numeric: tabular-nums;
   letter-spacing: -.02em; }
 .tuile .n { font-size: 12px; color: var(--encre-douce); }
+/* L'avertissement de couverture : visible sans crier, et lisible dans les deux
+   themes puisqu'il n'emploie que des jetons. */
+.avis-couverture {
+  border: 1px solid var(--ocre);
+  background: var(--ocre-pale);
+  color: var(--ocre);
+  border-radius: 6px;
+  padding: var(--interne);
+  margin-bottom: var(--pile);
+  line-height: 1.5;
+}
 .tuile.alerte { border-color: var(--rouge); background: var(--rouge-pale); }
 .tuile.alerte .v, .tuile.alerte .k { color: var(--rouge); }
 .tuile.bien { border-color: var(--vert); background: var(--vert-pale); }
@@ -358,9 +369,6 @@ summary::marker { content: ""; }
 .rien { text-align: center; padding: clamp(28px, 5vh, 52px) var(--interne); color: var(--encre-douce);
   border: 1px dashed var(--filet-fort); border-radius: var(--r); background: var(--carte); }
 
-/* --- Méthode ------------------------------------------------------------- */
-  padding: 13px 14px; }
-  padding: 1px 4px; border-radius: 2px; }
 
 footer { margin-top: var(--pile); padding-top: var(--interne);
   border-top: 1px solid var(--filet); color: var(--encre-tenue); font-size: 12.5px;
@@ -439,6 +447,8 @@ footer a { color: var(--tampon); }
           </div>
           <ul class="depots" id="liste-susi"></ul>
         </div>
+
+        <div id="avis-couverture" class="avis-couverture" hidden></div>
 
         <div class="rangee">
           <button type="button" class="principal" id="btn-lancer" disabled>Lancer le contrôle</button>
@@ -627,6 +637,36 @@ function prendreSUSI(fichiers) {
 
 function majBouton() {
   $('btn-lancer').disabled = !(etat.csv && etat.susi.length);
+  alerterCouverture();
+}
+
+/** L'extraction couvre-t-elle le lot ? On le dit AVANT de lancer le contrôle.
+ *
+ *  Un agent a passé du temps sur « 32 chèques sans bon de commande alors qu'il y
+ *  en a bien ». Il avait raison : le PDF extrait s'arrêtait avant la fin du lot.
+ *  Le contrôle le dit désormais, mais il le dit après coup — alors que les deux
+ *  nombres sont sous nos yeux dès le dépôt du second fichier. Autant le dire
+ *  tout de suite : une minute gagnée, et surtout un doute évité sur l'outil. */
+function alerterCouverture() {
+  var zone = $('avis-couverture');
+  if (!zone) return;
+  zone.hidden = true;
+  if (!etat.csv || !etat.susi.length) return;
+
+  var paires = etat.csv.paires.length;
+  var paiements = etat.susi.reduce(function (n, s) { return n + s.lignes.length; }, 0);
+  if (!paiements || paires >= paiements * 0.75) return;
+
+  var manque = paiements - paires;
+  zone.textContent = 'Attention — l’extraction ne semble pas couvrir tout le lot : '
+    + paires + ' paire' + (paires > 1 ? 's' : '') + ' reconstituée'
+    + (paires > 1 ? 's' : '') + ' pour ' + paiements + ' paiement'
+    + (paiements > 1 ? 's' : '') + ' dans SUSI. Environ ' + manque
+    + ' client' + (manque > 1 ? 's' : '') + ' ressortira' + (manque > 1 ? 'ont' : '')
+    + ' « sans bon de commande » alors que leur bon de commande existe'
+    + ' probablement — il n’a simplement pas été extrait. Vérifiez que'
+    + ' l’extraction a porté sur toutes les pages du PDF avant de lancer.';
+  zone.hidden = false;
 }
 
 /* --- Rendu --------------------------------------------------------------- */
